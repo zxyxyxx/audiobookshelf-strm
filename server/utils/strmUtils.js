@@ -14,10 +14,24 @@ const DEFAULT_PROBE_SKIP_PREFIXES = ['/CloudNAS']
 // TCP + TLS handshake to OpenList and to the CDN, which is 100-500 ms over WAN
 // (more with cold DNS). Sharing one agent per protocol removes that cost from
 // the warm path, the refresh path and the streaming path.
+//
+// But a cross-border link can blackhole a pooled socket: the request goes out and
+// nothing ever comes back (the 2026-12-01 log shows 15.001s timeouts interleaved
+// with 0.5s successes). So every retry uses throw-away, non-keep-alive agents —
+// a retry on the same dead socket is guaranteed to fail again.
+// STRM_KEEPALIVE=0 disables pooling entirely (slowest, most robust).
 const HTTP_MAX_SOCKETS = Number(process.env.STRM_HTTP_MAX_SOCKETS) || 64
-const httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: HTTP_MAX_SOCKETS })
-const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: HTTP_MAX_SOCKETS })
+const KEEPALIVE_ENABLED = process.env.STRM_KEEPALIVE !== '0'
+const KEEPALIVE_MSECS = Number(process.env.STRM_KEEPALIVE_MSECS) || 15000
+const httpAgent = new http.Agent({ keepAlive: KEEPALIVE_ENABLED, keepAliveMsecs: KEEPALIVE_MSECS, maxSockets: HTTP_MAX_SOCKETS })
+const httpsAgent = new https.Agent({ keepAlive: KEEPALIVE_ENABLED, keepAliveMsecs: KEEPALIVE_MSECS, maxSockets: HTTP_MAX_SOCKETS })
 const AGENT_CONFIG = { httpAgent, httpsAgent }
+
+// One-shot agents for retries: no pooling, so the retry always opens a new socket.
+const FRESH_AGENT_CONFIG = {
+  httpAgent: new http.Agent({ keepAlive: false }),
+  httpsAgent: new https.Agent({ keepAlive: false })
+}
 
 // --- Upstream tuning ---------------------------------------------------------
 // A cross-border deployment (overseas ARM server reaching a domestic cloud
@@ -30,9 +44,10 @@ const UPSTREAM_TIMEOUTS = {
 }
 // Extra attempts for transient upstream failures (5xx / connection resets).
 const STREAM_RETRY_COUNT = Number(process.env.STRM_STREAM_RETRY ?? 1)
-// Only retry when the first attempt failed fast: retrying after a 15s timeout
-// just doubles the time before the user sees an error.
-const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 5000
+// Only retry when the first attempt did not already burn the whole timeout:
+// retrying after 15s+ only doubles the wait. 20s default keeps one retry after a
+// single stream timeout, which is what recovers a blackholed cross-border socket.
+const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 20000
 
 /**
  * Optional egress proxy for upstream requests.
@@ -409,6 +424,51 @@ function pickResumeFileIndex(audioFiles, currentTime) {
 module.exports.pickResumeFileIndex = pickResumeFileIndex
 
 /**
+ * Detect a player stuck in a retry loop: the same session + track requested
+ * repeatedly within a few seconds with the **same Range**.
+ *
+ * Counting requests alone produces false positives — a healthy player issues
+ * several *different* range requests for one track (head probe, full range, then
+ * seeks), which is exactly what the 2026-12-01 log showed on a track that played
+ * fine. Repeating the identical Range 3+ times is the real signature of a failed
+ * play (the player retries the same offset).
+ *
+ * @param {string} sessionId
+ * @param {number} trackIndex
+ * @param {string} [rangeHeader]
+ * @param {number} [now]
+ * @returns {{ count: number, restarts: number, repeatedRange: number, warn: boolean }}
+ */
+const RECENT_TRACK_WINDOW_MS = 10000
+const RECENT_TRACK_LIMIT = 500
+const REPEATED_RANGE_THRESHOLD = 3
+const recentTrackRequests = new Map()
+
+function noteTrackRequest(sessionId, trackIndex, rangeHeader, now = Date.now()) {
+  const key = `${sessionId}:${trackIndex}`
+  const range = rangeHeader || 'none'
+  if (recentTrackRequests.size > RECENT_TRACK_LIMIT) recentTrackRequests.clear()
+
+  let entry = recentTrackRequests.get(key)
+  if (!entry || now - entry.windowStart > RECENT_TRACK_WINDOW_MS) {
+    entry = { count: 0, ranges: {}, windowStart: now }
+    recentTrackRequests.set(key, entry)
+  }
+
+  entry.count++
+  entry.ranges[range] = (entry.ranges[range] || 0) + 1
+  const repeatedRange = Math.max(...Object.values(entry.ranges))
+
+  return {
+    count: entry.count,
+    restarts: entry.ranges['bytes=0-'] || 0,
+    repeatedRange,
+    warn: repeatedRange >= REPEATED_RANGE_THRESHOLD
+  }
+}
+module.exports.noteTrackRequest = noteTrackRequest
+
+/**
  * Render a Range header for logs. `bytes=0-` means the player restarted from the
  * beginning (a retry loop); `bytes=123-` means it seeked. Without the value the
  * log cannot tell those apart.
@@ -727,7 +787,11 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     }
   }
 
-  const requestRemoteStream = (url) =>
+  // `fresh` uses throw-away agents (no keep-alive) for a retry. A cross-border
+  // link that blackholes a pooled socket will blackhole the retry too if it
+  // reuses the same socket — which is exactly what the 2026-12-01 log showed
+  // ("Retry failed: 504" right after a 15s timeout).
+  const requestRemoteStream = (url, options = {}) =>
     axios({
       method: 'get',
       url,
@@ -736,14 +800,15 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       timeout: UPSTREAM_TIMEOUTS.stream,
       headers,
       validateStatus: (status) => status >= 200 && status < 400,
-      ...AGENT_CONFIG, ...UPSTREAM_PROXY_CONFIG
+      ...(options.fresh ? FRESH_AGENT_CONFIG : AGENT_CONFIG),
+      ...UPSTREAM_PROXY_CONFIG
     })
 
   // Cold path: re-check the cache inside the exclusive section so a burst of
   // concurrent requests for the same track performs exactly one resolution.
-  const resolveRemote = async () => {
+  const resolveRemote = async (options = {}) => {
     const freshCachedUrl = getCachedRemoteUrl(remoteUrl)
-    const remoteRes = await requestRemoteStream(freshCachedUrl || remoteUrl)
+    const remoteRes = await requestRemoteStream(freshCachedUrl || remoteUrl, options)
     const resolvedUrl = extractResolvedUrl(remoteRes)
     if (resolvedUrl) {
       cacheRemoteUrl(remoteUrl, resolvedUrl)
@@ -770,21 +835,22 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     if (cachedUrl && [401, 403, 404].includes(error.response?.status)) {
       remoteUrlCache.delete(remoteUrl)
       try {
-        remoteRes = await runExclusive(remoteUrl, resolveRemote)
+        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: true }))
       } catch (retryError) {
         const status = mapErrorStatus(retryError)
         Logger.warn(`[STRM-PLAY] Retry through original target failed: status=${status}`)
         return res.sendStatus(status)
       }
     } else if (isTransientUpstreamError(error) && STREAM_RETRY_COUNT > 0 && Date.now() - attemptStartedAt < RETRY_FAST_FAIL_MS) {
-      // Cross-border links drop a connection or answer 502/503 *quickly* and then
-      // work. One retry usually recovers; STRM_STREAM_RETRY=0 disables it.
-      // Only retry fast failures: retrying after a 15s timeout just doubles the
-      // wait before the user sees an error.
-      Logger.warn(`[STRM-PLAY] Transient upstream failure (status=${error.response?.status || 'n/a'} code=${error.code || 'n/a'} after ${Date.now() - attemptStartedAt}ms), retrying once`)
+      // Cross-border links drop a connection or answer 502/503 and then work.
+      // Retry once on a brand-new socket (no keep-alive): a blackholed pooled
+      // socket fails identically, which is what made the old retry useless.
+      // Give up without retrying only when the first attempt already burned
+      // more than STRM_RETRY_FAST_FAIL_MS (default 20s, i.e. after a full timeout).
+      Logger.warn(`[STRM-PLAY] Transient upstream failure (status=${error.response?.status || 'n/a'} code=${error.code || 'n/a'} after ${Date.now() - attemptStartedAt}ms), retrying on a fresh connection`)
       remoteUrlCache.delete(remoteUrl)
       try {
-        remoteRes = await runExclusive(remoteUrl, resolveRemote)
+        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: true }))
       } catch (retryError) {
         const status = mapErrorStatus(retryError)
         Logger.warn(`[STRM-PLAY] Retry failed: status=${status}`)

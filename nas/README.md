@@ -126,7 +126,9 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_PROBE_TIMEOUT_MS` | `10000` | 探测/取大小超时 | 跨洲建议 `20000` |
 | `STRM_WARM_TIMEOUT_MS` | `30000` | 预热与续签超时 | 跨洲建议 `60000` |
 | `STRM_STREAM_RETRY` | `1` | 瞬时失败（5xx/连接重置）重试次数 | `0`=关闭；403/404 永不重试 |
-| `STRM_RETRY_FAST_FAIL_MS` | `5000` | 只有「快失败」才重试 | 15s 超时后再等一轮纯属折磨用户；调大＝更爱重试 |
+| `STRM_RETRY_FAST_FAIL_MS` | `20000` | 首次尝试超过这个耗时就不再重试 | 默认允许「一次完整超时后再换新连接重试」；调小＝更快失败 |
+| `STRM_KEEPALIVE` | 开 | `0`=关闭到上游的长连接池 | 跨境链路常被黑洞时最稳（每次重连多 ~200ms） |
+| `STRM_KEEPALIVE_MSECS` | `15000` | 空闲连接保活时长 | 上游/反代提前掐空闲连接时调小 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
 | `STRM_WAIT_WARM_MS` | `20000` | 播放请求等待「同轨预热」完成的上限 | 冷解析要 15s 左右，比它小会让播放请求重复解析 |
 | `STRM_UPSTREAM_PROXY` | 空 | 出口代理 `http://user:pass@host:port` | `direct`=忽略环境里的 `HTTP(S)_PROXY` |
