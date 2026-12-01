@@ -1,10 +1,17 @@
 ARG NUSQLITE3_DIR="/usr/local/lib/nusqlite3"
 ARG NUSQLITE3_PATH="${NUSQLITE3_DIR}/libnusqlite3.so"
 
+# Pin the Node base image. sqlite3@5.1.7 bundles node-gyp 8, which cannot build
+# against the Node 24.23 headers: the 2026-12-01 build failed with
+#   gyp ERR! node -v v24.23.0 / node-gyp -v v8.4.1
+# 24.22.3 is the last known-good ABI (it is what v2.38.0 was built with). Bump
+# this deliberately, then re-run a build to confirm sqlite3 still compiles.
+ARG NODE_IMAGE="node:24.22.3-alpine"
+
 ### STAGE 0: Build client ###
 # The Nuxt output is static, so build it on the builder CPU even when the target
 # is arm64: it is faster and avoids the npm-in-QEMU segfault (exit 139).
-FROM --platform=$BUILDPLATFORM node:24-alpine AS build-client
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build-client
 
 WORKDIR /client
 COPY /client /client
@@ -12,7 +19,7 @@ RUN npm ci && npm cache clean --force
 RUN npm run generate
 
 ### STAGE 1: Compile server on the builder CPU (avoid QEMU SIGILL from tsc on arm64) ###
-FROM --platform=$BUILDPLATFORM node:24-alpine AS compile-server
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS compile-server
 
 WORKDIR /server
 COPY index.js package* tsconfig.server.json /server
@@ -20,7 +27,7 @@ COPY /server /server/server
 RUN npm ci --include=dev --ignore-scripts && npm run build:server
 
 ### STAGE 2: Install native server deps for the target arch ###
-FROM node:24-alpine AS build-server
+FROM ${NODE_IMAGE} AS build-server
 
 ARG NUSQLITE3_DIR
 ARG TARGETPLATFORM
@@ -54,7 +61,7 @@ RUN case "$TARGETPLATFORM" in \
 RUN npm ci --omit=dev && npm cache clean --force && rm -rf /root/.npm
 
 ### STAGE 3: Create minimal runtime image ###
-FROM node:24-alpine
+FROM ${NODE_IMAGE}
 
 ARG NUSQLITE3_DIR
 ARG NUSQLITE3_PATH
