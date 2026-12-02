@@ -57,18 +57,22 @@ const UPSTREAM_TIMEOUTS = {
   // Cache HIT: the request only talks to the CDN. Keep this short so a
   // blackholed cross-border connection is detected fast and retried.
   stream: Number(process.env.STRM_STREAM_TIMEOUT_MS) || 15000,
-  // Cache MISS: has to walk STRM -> OpenList -> Quark API, which legitimately
-  // takes 15s+ when OpenList has to call the cloud API.
-  resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 30000,
+  // Cache MISS: has to walk STRM -> OpenList -> Quark API. 20s covers the cold
+  // resolves seen in practice (14.6s worst) while keeping a timed-out attempt
+  // short enough that the retry still happens within a sane total.
+  resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 20000,
   probe: Number(process.env.STRM_PROBE_TIMEOUT_MS) || 10000,
   warm: Number(process.env.STRM_WARM_TIMEOUT_MS) || 30000
 }
 // Extra attempts for transient upstream failures (5xx / connection resets).
 const STREAM_RETRY_COUNT = Number(process.env.STRM_STREAM_RETRY ?? 1)
-// Only retry when the first attempt did not already burn the whole timeout:
-// retrying after 15s+ only doubles the wait. 20s default keeps one retry after a
-// single stream timeout, which is what recovers a blackholed cross-border socket.
-const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 20000
+// Optional early-abort guard: stop retrying once a single attempt has burned
+// more than this. Default 0 = disabled, because the per-attempt timeout already
+// bounds each attempt and a hard-coded threshold silently disables retries on
+// the slow (cache-miss) path: with STRM_RESOLVE_TIMEOUT_MS=45000 a timed-out
+// resolution always exceeded the old 20s default, so the retry never happened
+// (2026-12-02 03:31: 52s wait, then 504).
+const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 0
 
 /**
  * Optional egress proxy for upstream requests.
@@ -880,8 +884,9 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       if (!isTransientUpstreamError(error)) break
 
       const attemptElapsed = Date.now() - attemptStartedAtLocal
-      if (attemptElapsed > RETRY_FAST_FAIL_MS) {
-        Logger.warn(`[STRM-PLAY] Attempt ${attempt + 1}/${maxAttempts} burned ${attemptElapsed}ms (> STRM_RETRY_FAST_FAIL_MS), giving up`)
+      // Opt-in guard only (default disabled, see RETRY_FAST_FAIL_MS).
+      if (RETRY_FAST_FAIL_MS > 0 && attemptElapsed > RETRY_FAST_FAIL_MS) {
+        Logger.warn(`[STRM-PLAY] Attempt ${attempt + 1}/${maxAttempts} burned ${attemptElapsed}ms (> STRM_RETRY_FAST_FAIL_MS=${RETRY_FAST_FAIL_MS}), giving up`)
         break
       }
 
