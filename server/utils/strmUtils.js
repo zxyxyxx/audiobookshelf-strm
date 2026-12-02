@@ -822,8 +822,14 @@ function mimeForUrl(url) {
 // Only a *complete* file is cached: a 200 response, or a 206 that starts at 0
 // and ends at total-1. Anything else is streamed through untouched.
 const DISK_CACHE_ENABLED = process.env.STRM_DISK_CACHE !== '0'
-const DISK_CACHE_MAX_BYTES = (Number(process.env.STRM_DISK_CACHE_MB) || 2048) * 1024 * 1024
+// 512MB holds ~85 tracks of a 6MB audiobook — far more than the player needs
+// (current track + next), while keeping the metadata volume small.
+const DISK_CACHE_MAX_BYTES = (Number(process.env.STRM_DISK_CACHE_MB) || 512) * 1024 * 1024
 const DISK_CACHE_MAX_FILE_BYTES = (Number(process.env.STRM_DISK_CACHE_MAX_FILE_MB) || 64) * 1024 * 1024
+// Entries older than this are treated as a miss and deleted, so a file that was
+// replaced on the cloud (same name, new content) cannot be served stale bytes.
+// 0 disables the age check (LRU by size only).
+const DISK_CACHE_TTL_MS = (Number(process.env.STRM_DISK_CACHE_TTL_HOURS ?? 168) || 0) * 60 * 60 * 1000
 const diskCacheState = { dir: null }
 
 function getDiskCacheDir() {
@@ -852,6 +858,20 @@ function getCachedTrack(remoteUrl) {
     const meta = JSON.parse(fs.readFileSync(base + '.json', 'utf8'))
     const stat = fs.statSync(base + '.bin')
     if (!meta || !Number.isFinite(meta.size) || stat.size !== meta.size) return null
+
+    // Age check: a track cached longer ago than the TTL is a miss. This heals
+    // the case where the cloud file was replaced under the same name.
+    if (DISK_CACHE_TTL_MS > 0) {
+      const cachedAt = Number(meta.cachedAt)
+      if (!Number.isFinite(cachedAt) || Date.now() - cachedAt > DISK_CACHE_TTL_MS) {
+        try {
+          fs.unlinkSync(base + '.bin')
+          fs.unlinkSync(base + '.json')
+        } catch (error) {}
+        return null
+      }
+    }
+
     // Touch so the LRU keeps tracks that are actually being played.
     try {
       fs.utimesSync(base + '.bin', new Date(), new Date())
@@ -962,7 +982,10 @@ function startCacheWrite(target, dataStream) {
   dataStream.on('error', abort)
   dataStream.on('aborted', abort)
   dataStream.pipe(writeStream)
-  dataStream.on('end', () => {
+  // Finalise on the write stream's 'finish' (all bytes flushed, handle closed),
+  // not on the source's 'end': on Windows the temp file may still be locked at
+  // 'end', which made renameSync fail and silently skipped caching.
+  writeStream.on('finish', () => {
     if (written !== target.size) return abort()
     try {
       fs.renameSync(tmpPath, dataPath)

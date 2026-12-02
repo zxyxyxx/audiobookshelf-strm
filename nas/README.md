@@ -134,7 +134,8 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_KEEPALIVE_MSECS` | `15000` | 空闲连接保活时长 | 上游/反代提前掐空闲连接时调小 |
 | `STRM_DNS_IPV4_FIRST` | 开 | `0`=不强制 IPv4 优先 | 海外机器到国内 CDN 的 IPv6 常是黑洞，IPv6 优先会白等 ~2.5s |
 | `STRM_DISK_CACHE` | 开 | `0`=关闭本地磁盘缓存 | 首次播放边转发边落盘，之后**拖动/重播直接从磁盘切**，不再跨境 |
-| `STRM_DISK_CACHE_MB` | `2048` | 缓存总上限（MB），LRU 淘汰 | 6MB/轨的话约能存 340 轨 |
+| `STRM_DISK_CACHE_MB` | `512` | 缓存总上限（MB），LRU 淘汰 | 6MB/轨的话约 85 轨（≈30~40 小时音频），够「当前+下一轨」绰绰有余 |
+| `STRM_DISK_CACHE_TTL_HOURS` | `168` | 缓存保留多少小时（7 天） | 超期自动删除重取；`0`=永不过期（只按容量 LRU） |
 | `STRM_DISK_CACHE_MAX_FILE_MB` | `64` | 单文件超过这个大小就不缓存 | 防止单个大文件把缓存挤爆 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
 | `STRM_WAIT_WARM_MS` | `20000` | 播放请求等待「同轨预热」完成的上限 | 冷解析要 15s 左右，比它小会让播放请求重复解析 |

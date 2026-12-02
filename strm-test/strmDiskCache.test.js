@@ -13,7 +13,7 @@ global.MetadataPath = tmpRoot
 const { loadStrmModules, makeRes, makeReq, streamOf } = require('./helpers/strmStubs')
 
 function fresh(env = {}) {
-  for (const key of ['STRM_DISK_CACHE', 'STRM_DISK_CACHE_MB', 'STRM_DISK_CACHE_MAX_FILE_MB', 'STRM_HEDGE_MS', 'STRM_STREAM_RETRY', 'STRM_URL_CACHE_MAX']) delete process.env[key]
+  for (const key of ['STRM_DISK_CACHE', 'STRM_DISK_CACHE_MB', 'STRM_DISK_CACHE_MAX_FILE_MB', 'STRM_DISK_CACHE_TTL_HOURS', 'STRM_HEDGE_MS', 'STRM_STREAM_RETRY', 'STRM_URL_CACHE_MAX']) delete process.env[key]
   process.env.STRM_URL_CACHE_MAX = '50'
   Object.assign(process.env, env)
   return loadStrmModules()
@@ -110,4 +110,42 @@ test('getCacheTarget 只认完整区间', () => {
   assert.strictEqual(S.getCacheTarget({ status: 206, headers: { 'content-range': 'bytes 10-99/100' } }, 'https://x/a.m4a'), null)
   assert.ok(S.getCacheTarget({ status: 200, headers: { 'content-length': '100' } }, 'https://x/a.m4a'))
   assert.strictEqual(S.getCacheTarget({ status: 200, headers: {} }, 'https://x/a.m4a'), null)
+})
+
+test('TTL 过期后当作未命中并删除文件', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '0' })
+  const url = 'https://openlist.local/dav/ttl.m4a'
+  axios.setHandler(async (config) => okFullResponse(config.url, 'ABCDEF'))
+  const res = makeRes()
+  await S.proxyRemoteStream(url, makeReq({ range: 'bytes=0-5' }), res)
+  await wait(120)
+  const entry = S.getCachedTrack(url)
+  assert.ok(entry, '先要有缓存')
+
+  // 把 cachedAt 改成 8 天前（默认 TTL 7 天）
+  const metaPath = entry.path.replace(/\.bin$/, '.json')
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+  meta.cachedAt = Date.now() - 8 * 24 * 60 * 60 * 1000
+  fs.writeFileSync(metaPath, JSON.stringify(meta))
+
+  assert.strictEqual(S.getCachedTrack(url), null, '过期应视为未命中')
+  assert.ok(!fs.existsSync(metaPath), '过期条目应被删除')
+})
+
+test('STRM_DISK_CACHE_TTL_HOURS=0 时永不过期', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '0', STRM_DISK_CACHE_TTL_HOURS: '0' })
+  const url = 'https://openlist.local/dav/forever.m4a'
+  axios.setHandler(async (config) => okFullResponse(config.url, 'XYZW'))
+  const res = makeRes()
+  await S.proxyRemoteStream(url, makeReq({ range: 'bytes=0-3' }), res)
+  await wait(120)
+  const entry = S.getCachedTrack(url)
+  assert.ok(entry)
+
+  const metaPath = entry.path.replace(/\.bin$/, '.json')
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+  meta.cachedAt = Date.now() - 365 * 24 * 60 * 60 * 1000
+  fs.writeFileSync(metaPath, JSON.stringify(meta))
+
+  assert.ok(S.getCachedTrack(url), 'TTL=0 时一年前的缓存仍可用')
 })
