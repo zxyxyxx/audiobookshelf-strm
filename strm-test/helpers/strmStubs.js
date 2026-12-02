@@ -124,7 +124,16 @@ function loadStrmModules() {
     stat: fs.stat,
     existsSync: (target) => fsSync.existsSync(target),
     readFileSync: (target, encoding) => fsSync.readFileSync(target, encoding),
-    writeFileSync: (target, data, options) => fsSync.writeFileSync(target, data, options)
+    writeFileSync: (target, data, options) => fsSync.writeFileSync(target, data, options),
+    // Disk-cache support (fs-extra re-exports these in production).
+    createReadStream: (target, options) => fsSync.createReadStream(target, options),
+    createWriteStream: (target, options) => fsSync.createWriteStream(target, options),
+    readdirSync: (target) => fsSync.readdirSync(target),
+    statSync: (target) => fsSync.statSync(target),
+    unlinkSync: (target) => fsSync.unlinkSync(target),
+    renameSync: (from, to) => fsSync.renameSync(from, to),
+    utimesSync: (target, atime, mtime) => fsSync.utimesSync(target, atime, mtime),
+    ensureDirSync: (target) => fsSync.mkdirSync(target, { recursive: true })
   }
   const fileUtils = { filePathToPOSIX: (value) => String(value).replace(/\\/g, '/') }
 

@@ -2,6 +2,7 @@ const axios = require('axios')
 const http = require('http')
 const https = require('https')
 const dns = require('dns')
+const crypto = require('crypto')
 const Path = require('path')
 const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
@@ -800,6 +801,215 @@ const AUDIO_MIME_BY_EXT = {
 }
 
 /**
+ * MIME type for a URL, based on its extension. Used both for upstream overrides
+ * and for serving from the disk cache.
+ *
+ * @param {string} url
+ * @returns {string|null}
+ */
+function mimeForUrl(url) {
+  const match = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(String(url || ''))
+  return match ? AUDIO_MIME_BY_EXT[match[1].toLowerCase()] || null : null
+}
+
+// --- Optional on-disk track cache -------------------------------------------
+// A player issues 4-6 overlapping range requests per track (probe, whole file,
+// 32K-aligned continuation, seeks). On a slow link every one of them costs 4-9s
+// of cross-border latency (2026-12-02 21:11 log), and they all read the same
+// bytes. Caching a completed track on disk turns that into one upstream fetch
+// per track; seeks and replays are then instant and provider-agnostic.
+//
+// Only a *complete* file is cached: a 200 response, or a 206 that starts at 0
+// and ends at total-1. Anything else is streamed through untouched.
+const DISK_CACHE_ENABLED = process.env.STRM_DISK_CACHE !== '0'
+const DISK_CACHE_MAX_BYTES = (Number(process.env.STRM_DISK_CACHE_MB) || 2048) * 1024 * 1024
+const DISK_CACHE_MAX_FILE_BYTES = (Number(process.env.STRM_DISK_CACHE_MAX_FILE_MB) || 64) * 1024 * 1024
+const diskCacheState = { dir: null }
+
+function getDiskCacheDir() {
+  if (diskCacheState.dir) return diskCacheState.dir
+  const metadataPath = global.MetadataPath
+  if (!metadataPath) return null
+  diskCacheState.dir = Path.join(metadataPath, 'strm-cache')
+  return diskCacheState.dir
+}
+
+function getCacheKey(remoteUrl) {
+  return crypto.createHash('sha1').update(String(remoteUrl)).digest('hex').slice(0, 32)
+}
+
+/**
+ * @param {string} remoteUrl
+ * @returns {{ path: string, size: number }|null}
+ */
+function getCachedTrack(remoteUrl) {
+  if (!DISK_CACHE_ENABLED) return null
+  const dir = getDiskCacheDir()
+  if (!dir) return null
+  const base = Path.join(dir, getCacheKey(remoteUrl))
+  try {
+    if (!fs.existsSync(base + '.bin') || !fs.existsSync(base + '.json')) return null
+    const meta = JSON.parse(fs.readFileSync(base + '.json', 'utf8'))
+    const stat = fs.statSync(base + '.bin')
+    if (!meta || !Number.isFinite(meta.size) || stat.size !== meta.size) return null
+    // Touch so the LRU keeps tracks that are actually being played.
+    try {
+      fs.utimesSync(base + '.bin', new Date(), new Date())
+    } catch (error) {}
+    return { path: base + '.bin', size: stat.size }
+  } catch (error) {
+    return null
+  }
+}
+
+/**
+ * Serve a cached track honouring Range requests.
+ *
+ * @returns {boolean} false when the request cannot be served from the cache
+ */
+function serveCachedTrack(req, res, entry, remoteUrl) {
+  const mime = mimeForUrl(remoteUrl)
+  res.setHeader('Accept-Ranges', 'bytes')
+  if (mime) res.setHeader('Content-Type', mime)
+
+  const range = req.headers.range
+  if (!range) {
+    res.status(200)
+    res.setHeader('Content-Length', entry.size)
+    fs.createReadStream(entry.path).pipe(res)
+    return true
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+  if (!match) return false
+  let start = match[1] === '' ? null : Number(match[1])
+  let end = match[2] === '' ? null : Number(match[2])
+  if (start === null && end === null) return false
+  if (start === null) {
+    // suffix range: bytes=-N means the last N bytes
+    start = Math.max(0, entry.size - end)
+    end = entry.size - 1
+  }
+  if (end === null || end >= entry.size) end = entry.size - 1
+  if (!Number.isFinite(start) || start > end || start >= entry.size) {
+    res.status(416)
+    res.setHeader('Content-Range', `bytes */${entry.size}`)
+    res.end()
+    return true
+  }
+
+  res.status(206)
+  res.setHeader('Content-Range', `bytes ${start}-${end}/${entry.size}`)
+  res.setHeader('Content-Length', end - start + 1)
+  fs.createReadStream(entry.path, { start, end }).pipe(res)
+  return true
+}
+
+/**
+ * Decide whether an upstream response is a complete file worth caching.
+ *
+ * @returns {{ dir: string, key: string, size: number }|null}
+ */
+function getCacheTarget(remoteRes, remoteUrl) {
+  if (!DISK_CACHE_ENABLED) return null
+  const dir = getDiskCacheDir()
+  if (!dir) return null
+
+  let size = null
+  if (remoteRes.status === 200) {
+    size = Number(remoteRes.headers['content-length'])
+  } else if (remoteRes.status === 206) {
+    const contentRange = String(remoteRes.headers['content-range'] || '')
+    const rangeMatch = /bytes\s+(\d+)-(\d+)\/(\d+)/.exec(contentRange)
+    if (rangeMatch && Number(rangeMatch[1]) === 0 && Number(rangeMatch[2]) === Number(rangeMatch[3]) - 1) {
+      size = Number(rangeMatch[3])
+    }
+  }
+  if (!Number.isFinite(size) || size <= 0 || size > DISK_CACHE_MAX_FILE_BYTES) return null
+  return { dir, key: getCacheKey(remoteUrl), size }
+}
+
+/**
+ * Tee the upstream body into the cache. The file only appears in the cache once
+ * every byte arrived — a truncated download must never be served later.
+ */
+function startCacheWrite(target, dataStream) {
+  const dataPath = Path.join(target.dir, target.key + '.bin')
+  const metaPath = Path.join(target.dir, target.key + '.json')
+  const tmpPath = dataPath + '.part'
+  let written = 0
+  let writeStream
+
+  try {
+    fs.ensureDirSync?.(target.dir)
+  } catch (error) {}
+  try {
+    writeStream = fs.createWriteStream(tmpPath)
+  } catch (error) {
+    return
+  }
+
+  const abort = () => {
+    try {
+      writeStream.destroy()
+      fs.unlinkSync(tmpPath)
+    } catch (error) {}
+  }
+  writeStream.on('error', abort)
+  dataStream.on('data', (chunk) => {
+    written += chunk.length
+  })
+  dataStream.on('error', abort)
+  dataStream.on('aborted', abort)
+  dataStream.pipe(writeStream)
+  dataStream.on('end', () => {
+    if (written !== target.size) return abort()
+    try {
+      fs.renameSync(tmpPath, dataPath)
+      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now() }))
+      evictDiskCache()
+    } catch (error) {
+      abort()
+    }
+  })
+}
+
+/**
+ * Keep the cache under STRM_DISK_CACHE_MB by dropping the least recently used
+ * tracks (mtime is touched on every read).
+ */
+function evictDiskCache() {
+  const dir = getDiskCacheDir()
+  if (!dir) return
+  try {
+    const entries = []
+    let total = 0
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.bin')) continue
+      const full = Path.join(dir, name)
+      const stat = fs.statSync(full)
+      entries.push({ full, name, size: stat.size, mtime: stat.mtimeMs })
+      total += stat.size
+    }
+    if (total <= DISK_CACHE_MAX_BYTES) return
+    entries.sort((a, b) => a.mtime - b.mtime)
+    for (const entry of entries) {
+      if (total <= DISK_CACHE_MAX_BYTES) break
+      try {
+        fs.unlinkSync(entry.full)
+        fs.unlinkSync(Path.join(dir, entry.name.replace(/\.bin$/, '.json')))
+      } catch (error) {}
+      total -= entry.size
+    }
+  } catch (error) {}
+}
+module.exports.getCachedTrack = getCachedTrack
+module.exports.serveCachedTrack = serveCachedTrack
+module.exports.getCacheTarget = getCacheTarget
+module.exports.startCacheWrite = startCacheWrite
+module.exports.mimeForUrl = mimeForUrl
+
+/**
  * Proxy a remote URL to the client, forwarding Range requests for seek support.
  * Follows redirects server-side so the client only ever talks to ABS.
  *
@@ -808,6 +1018,14 @@ const AUDIO_MIME_BY_EXT = {
  * @param {import('express').Response} res
  */
 async function proxyRemoteStream(remoteUrl, req, res) {
+  // Disk cache first: a completed track is served locally with Range support, so
+  // the player's 4-6 overlapping range requests cost zero cross-border latency.
+  const cachedTrack = getCachedTrack(remoteUrl)
+  if (cachedTrack) {
+    Logger.info(`[STRM-PLAY] mode=disk-cache source=${describePath(remoteUrl)} size=${cachedTrack.size} range=${describeRange(req.headers.range)}`)
+    if (serveCachedTrack(req, res, cachedTrack, remoteUrl)) return
+  }
+
   const headers = {
     'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Relay',
     // Do not let axios negotiate gzip for byte ranges. Audio players need the
@@ -1023,8 +1241,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // Fix Content-Type for strict players (iOS AVPlayer rejects generic
   // application/octet-stream that Quark's CDN returns for audio files).
   // Override based on the file extension from the STRM target URL.
-  const extMatch = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(remoteUrl)
-  const fixedMime = extMatch && AUDIO_MIME_BY_EXT[extMatch[1].toLowerCase()]
+  const fixedMime = mimeForUrl(remoteUrl)
   if (fixedMime) {
     res.setHeader('content-type', fixedMime)
   }
@@ -1043,6 +1260,14 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     if (!res.headersSent) return res.sendStatus(502)
     res.destroy(error)
   })
+
+  // Tee a complete file into the disk cache while it streams to the client.
+  const cacheTarget = getCacheTarget(remoteRes, remoteUrl)
+  if (cacheTarget) {
+    Logger.info(`[STRM-PLAY] caching track to disk (size=${cacheTarget.size})`)
+    startCacheWrite(cacheTarget, remoteRes.data)
+  }
+
   remoteRes.data.pipe(res)
 
   // Destroy the upstream stream when the *response* goes away (client aborted),
