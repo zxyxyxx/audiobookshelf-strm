@@ -38,7 +38,12 @@ const FRESH_AGENT_CONFIG = {
 // drive) needs longer timeouts than a LAN NAS: 15s is often not enough for a
 // cold Quark/115 API call from another continent.
 const UPSTREAM_TIMEOUTS = {
+  // Cache HIT: the request only talks to the CDN. Keep this short so a
+  // blackholed cross-border connection is detected fast and retried.
   stream: Number(process.env.STRM_STREAM_TIMEOUT_MS) || 15000,
+  // Cache MISS: has to walk STRM -> OpenList -> Quark API, which legitimately
+  // takes 15s+ when OpenList has to call the cloud API.
+  resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 30000,
   probe: Number(process.env.STRM_PROBE_TIMEOUT_MS) || 10000,
   warm: Number(process.env.STRM_WARM_TIMEOUT_MS) || 30000
 }
@@ -791,13 +796,17 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // link that blackholes a pooled socket will blackhole the retry too if it
   // reuses the same socket — which is exactly what the 2026-12-01 log showed
   // ("Retry failed: 504" right after a 15s timeout).
+  //
+  // `timeoutMs` differs by path: a cache HIT only talks to the CDN and should
+  // fail fast (a blackhole costs the full timeout), while a cache MISS has to
+  // walk STRM -> OpenList -> Quark API and legitimately needs much longer.
   const requestRemoteStream = (url, options = {}) =>
     axios({
       method: 'get',
       url,
       responseType: 'stream',
       maxRedirects: 10,
-      timeout: UPSTREAM_TIMEOUTS.stream,
+      timeout: options.timeoutMs || UPSTREAM_TIMEOUTS.stream,
       headers,
       validateStatus: (status) => status >= 200 && status < 400,
       ...(options.fresh ? FRESH_AGENT_CONFIG : AGENT_CONFIG),
@@ -808,7 +817,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // concurrent requests for the same track performs exactly one resolution.
   const resolveRemote = async (options = {}) => {
     const freshCachedUrl = getCachedRemoteUrl(remoteUrl)
-    const remoteRes = await requestRemoteStream(freshCachedUrl || remoteUrl, options)
+    const remoteRes = await requestRemoteStream(freshCachedUrl || remoteUrl, { timeoutMs: UPSTREAM_TIMEOUTS.resolve, ...options })
     const resolvedUrl = extractResolvedUrl(remoteRes)
     if (resolvedUrl) {
       cacheRemoteUrl(remoteUrl, resolvedUrl)
@@ -825,43 +834,54 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
   const cachedUrl = getCachedRemoteUrl(remoteUrl) || (await waitForWarm(remoteUrl))
   const attemptStartedAt = Date.now()
+  const maxAttempts = 1 + Math.max(0, STREAM_RETRY_COUNT)
 
-  let remoteRes
-  try {
-    remoteRes = cachedUrl ? await requestRemoteStream(cachedUrl) : await runExclusive(remoteUrl, resolveRemote)
-  } catch (error) {
-    // A cached signed URL may have been invalidated early. Retry once through
-    // the original STRM target so playback can recover without rescanning.
-    if (cachedUrl && [401, 403, 404].includes(error.response?.status)) {
-      remoteUrlCache.delete(remoteUrl)
-      try {
-        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: true }))
-      } catch (retryError) {
-        const status = mapErrorStatus(retryError)
-        Logger.warn(`[STRM-PLAY] Retry through original target failed: status=${status}`)
-        return res.sendStatus(status)
+  let remoteRes = null
+  let lastError = null
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // Re-read the cache every attempt: a failed resolution may still have cached
+    // the signed URL, and a rejected signature is dropped before the retry.
+    const activeCachedUrl = getCachedRemoteUrl(remoteUrl)
+    const attemptStartedAtLocal = Date.now()
+    try {
+      remoteRes = activeCachedUrl
+        ? await requestRemoteStream(activeCachedUrl, { fresh: attempt > 0, timeoutMs: UPSTREAM_TIMEOUTS.stream })
+        : await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
+      break
+    } catch (error) {
+      lastError = error
+      const status = error.response?.status
+
+      // A cached signed URL may have been invalidated early: drop it and retry
+      // through the original STRM target so playback recovers without rescanning.
+      if (activeCachedUrl && [401, 403, 404].includes(status)) {
+        remoteUrlCache.delete(remoteUrl)
+        Logger.warn(`[STRM-PLAY] Signed URL rejected (status=${status}); resolving again`)
+        continue
       }
-    } else if (isTransientUpstreamError(error) && STREAM_RETRY_COUNT > 0 && Date.now() - attemptStartedAt < RETRY_FAST_FAIL_MS) {
-      // Cross-border links drop a connection or answer 502/503 and then work.
-      // Retry once on a brand-new socket (no keep-alive): a blackholed pooled
-      // socket fails identically, which is what made the old retry useless.
-      // Give up without retrying only when the first attempt already burned
-      // more than STRM_RETRY_FAST_FAIL_MS (default 20s, i.e. after a full timeout).
-      Logger.warn(`[STRM-PLAY] Transient upstream failure (status=${error.response?.status || 'n/a'} code=${error.code || 'n/a'} after ${Date.now() - attemptStartedAt}ms), retrying on a fresh connection`)
-      remoteUrlCache.delete(remoteUrl)
-      try {
-        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: true }))
-      } catch (retryError) {
-        const status = mapErrorStatus(retryError)
-        Logger.warn(`[STRM-PLAY] Retry failed: status=${status}`)
-        return res.sendStatus(status)
+
+      if (!isTransientUpstreamError(error)) break
+
+      const attemptElapsed = Date.now() - attemptStartedAtLocal
+      if (attemptElapsed > RETRY_FAST_FAIL_MS) {
+        Logger.warn(`[STRM-PLAY] Attempt ${attempt + 1}/${maxAttempts} burned ${attemptElapsed}ms (> STRM_RETRY_FAST_FAIL_MS), giving up`)
+        break
       }
-    } else {
-      const status = mapErrorStatus(error)
-      const elapsed = Date.now() - attemptStartedAt
-      Logger.warn(`[STRM-PLAY] Upstream request failed: status=${status} code=${error.code || 'n/a'} elapsed=${elapsed}ms`)
-      return res.sendStatus(status)
+
+      remoteUrlCache.delete(remoteUrl)
+      if (attempt + 1 < maxAttempts) {
+        Logger.warn(
+          `[STRM-PLAY] Transient upstream failure (status=${status || 'n/a'} code=${error.code || 'n/a'} after ${attemptElapsed}ms), retrying on a fresh connection (${attempt + 1}/${maxAttempts})`
+        )
+      }
     }
+  }
+
+  if (!remoteRes) {
+    const status = mapErrorStatus(lastError)
+    Logger.warn(`[STRM-PLAY] Upstream request failed after ${maxAttempts} attempt(s): status=${status} code=${lastError?.code || 'n/a'} elapsed=${Date.now() - attemptStartedAt}ms`)
+    return res.sendStatus(status)
   }
 
   const resolvedUrl = extractResolvedUrl(remoteRes)

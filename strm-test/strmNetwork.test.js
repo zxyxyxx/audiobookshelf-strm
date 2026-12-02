@@ -5,7 +5,7 @@ const assert = require('node:assert')
 
 const { loadStrmModules, makeRes, makeReq, streamOf } = require('./helpers/strmStubs')
 
-const ENV_KEYS = ['STRM_UPSTREAM_PROXY', 'STRM_STREAM_TIMEOUT_MS', 'STRM_STREAM_RETRY', 'STRM_WARM_TIMEOUT_MS', 'STRM_PROBE_TIMEOUT_MS', 'STRM_URL_CACHE_MAX']
+const ENV_KEYS = ['STRM_UPSTREAM_PROXY', 'STRM_STREAM_TIMEOUT_MS', 'STRM_RESOLVE_TIMEOUT_MS', 'STRM_STREAM_RETRY', 'STRM_WARM_TIMEOUT_MS', 'STRM_PROBE_TIMEOUT_MS', 'STRM_URL_CACHE_MAX']
 
 /** Load a fresh module instance with exactly the given env. */
 function fresh(env = {}) {
@@ -47,13 +47,21 @@ test('非法 STRM_UPSTREAM_PROXY 被忽略，不影响启动', () => {
   assert.strictEqual(typeof S.proxyRemoteStream, 'function')
 })
 
-test('超时可配置：跨洲部署可放宽到 45s', async () => {
-  const { strmUtils: S, axios } = fresh({ STRM_STREAM_TIMEOUT_MS: '45000' })
-  axios.setHandler(async () => okResponse('https://cdn.example.com/c.m4b'))
+test('超时按路径区分：cache miss 用 resolve 超时，cache hit 用 stream 超时', async () => {
+  // Cold path (no cached URL) must be allowed to walk STRM -> OpenList -> Quark.
+  const cold = fresh({ STRM_STREAM_TIMEOUT_MS: '8000', STRM_RESOLVE_TIMEOUT_MS: '45000' })
+  cold.axios.setHandler(async () => okResponse('https://cdn.example.com/c.m4b'))
+  await cold.strmUtils.proxyRemoteStream('https://cdn.example.com/c.m4b', makeReq(), makeRes())
+  assert.strictEqual(cold.axios.calls[0].timeout, 45000, 'cache miss 应使用 STRM_RESOLVE_TIMEOUT_MS')
 
-  await S.proxyRemoteStream('https://cdn.example.com/c.m4b', makeReq(), makeRes())
-
-  assert.strictEqual(axios.calls[0].timeout, 45000)
+  // Warm path (cached signed URL) only talks to the CDN: fail fast.
+  const warm = fresh({ STRM_STREAM_TIMEOUT_MS: '8000', STRM_RESOLVE_TIMEOUT_MS: '45000' })
+  const url = 'https://openlist.local/dav/warm.m4a'
+  const signed = `https://cdn.example.com/warm.m4b?Expires=${Math.floor(Date.now() / 1000) + 3600}`
+  warm.strmUtils.cacheRemoteUrl(url, signed)
+  warm.axios.setHandler(async () => okResponse(signed))
+  await warm.strmUtils.proxyRemoteStream(url, makeReq(), makeRes())
+  assert.strictEqual(warm.axios.calls[0].timeout, 8000, 'cache hit 应使用 STRM_STREAM_TIMEOUT_MS')
 })
 
 test('瞬时失败（503）自动重试一次后成功', async () => {

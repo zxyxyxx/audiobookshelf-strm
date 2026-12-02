@@ -122,11 +122,12 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_URL_REFRESH_AHEAD` | 开 | 签名 URL 到期前自动续签 | `0` 关闭 |
 | `STRM_URL_REFRESH_AHEAD_MS` | `60000` | 提前多久续签 | 太小会频繁打 OpenList |
 | `STRM_SESSION_RESOLVE_LIMIT` | `100` | 建会话时最多预解析多少轨 | `0`=不限；大播客调小可加快响应 |
-| `STRM_STREAM_TIMEOUT_MS` | `15000` | 播放拉流超时 | 跨洲部署建议 `45000` |
+| `STRM_STREAM_TIMEOUT_MS` | `15000` | **cache hit** 时拉流超时（只打 CDN） | 跨境黑洞多建议调小到 `8000`，失败快、重试快 |
+| `STRM_RESOLVE_TIMEOUT_MS` | `30000` | **cache miss** 时解析超时（走 OpenList → 夸克 API） | 冷解析本来就要 15s+，别调小 |
 | `STRM_PROBE_TIMEOUT_MS` | `10000` | 探测/取大小超时 | 跨洲建议 `20000` |
 | `STRM_WARM_TIMEOUT_MS` | `30000` | 预热与续签超时 | 跨洲建议 `60000` |
-| `STRM_STREAM_RETRY` | `1` | 瞬时失败（5xx/连接重置）重试次数 | `0`=关闭；403/404 永不重试 |
-| `STRM_RETRY_FAST_FAIL_MS` | `20000` | 首次尝试超过这个耗时就不再重试 | 默认允许「一次完整超时后再换新连接重试」；调小＝更快失败 |
+| `STRM_STREAM_RETRY` | `1` | 瞬时失败（5xx/连接重置/超时）重试次数 | 每次重试都换新连接；`0`=关闭 |
+| `STRM_RETRY_FAST_FAIL_MS` | `20000` | 单次尝试超过这个耗时就不再重试 | 默认允许「一次完整超时后再换新连接重试」；调小＝更快失败 |
 | `STRM_KEEPALIVE` | 开 | `0`=关闭到上游的长连接池 | 跨境链路常被黑洞时最稳（每次重连多 ~200ms） |
 | `STRM_KEEPALIVE_MSECS` | `15000` | 空闲连接保活时长 | 上游/反代提前掐空闲连接时调小 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
