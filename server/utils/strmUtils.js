@@ -909,10 +909,16 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
       first = start(options.fresh === true)
       // A fast failure (403/404/5xx/reset) is a real answer: hand it to the
-      // caller's retry loop instead of waiting for the hedge timer.
+      // caller's retry loop instead of waiting for the hedge timer. But if a
+      // hedge is already in flight, let it finish first — otherwise the retry
+      // loop opens a *third* connection while the hedge is still working
+      // (2026-12-02 20:58: hedge at 2500ms + retry at 2546ms + retry at 5s).
       first.promise.then(
         (result) => finish(resolve, result),
-        (error) => finish(reject, error)
+        (error) => {
+          if (hedge && !settled) return
+          finish(reject, error)
+        }
       )
 
       timer = setTimeout(() => {

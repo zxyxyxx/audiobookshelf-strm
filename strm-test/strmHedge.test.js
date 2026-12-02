@@ -100,6 +100,33 @@ test('resolve 卡死时会对冲（17:37 那 4 轨连续 504 的场景）', asyn
   assert.ok(elapsed < 2000, `不该等到 5s 超时，实际 ${elapsed}ms`)
 })
 
+test('第一条失败时若对冲已在飞，等对冲而不是再开第三条（2026-12-02 20:58）', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '40', STRM_STREAM_RETRY: '2' })
+  const url = 'https://openlist.local/dav/race3.m4a'
+  const signed = `https://cdn.example.com/race3.m4b?Expires=${Math.floor(Date.now() / 1000) + 3600}`
+  S.cacheRemoteUrl(url, signed)
+
+  let calls = 0
+  axios.setHandler(async () => {
+    calls++
+    if (calls === 1) {
+      // 第一条：对冲已经起来之后才失败
+      await wait(60)
+      const error = new Error('timeout')
+      error.code = 'ETIMEDOUT'
+      throw error
+    }
+    await wait(40)
+    return okResponse(signed)
+  })
+
+  const res = makeRes()
+  await S.proxyRemoteStream(url, makeReq(), res)
+
+  assert.strictEqual(res.statusCode, 206)
+  assert.strictEqual(calls, 2, '对冲在飞时不应再让重试循环开第三条连接')
+})
+
 test('两条都失败时正常返回错误状态', async () => {
   const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '30', STRM_STREAM_RETRY: '0' })
   const url = 'https://openlist.local/dav/both.m4a'
