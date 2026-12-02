@@ -127,7 +127,8 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_PROBE_TIMEOUT_MS` | `10000` | 探测/取大小超时 | 跨洲建议 `20000` |
 | `STRM_WARM_TIMEOUT_MS` | `30000` | 预热与续签超时 | 跨洲建议 `60000` |
 | `STRM_STREAM_RETRY` | `1` | 瞬时失败（5xx/连接重置/超时）重试次数 | 每次重试都换新连接；`0`=关闭 |
-| `STRM_HEDGE_MS` | `2500` | 多久没响应就**并行开第二条连接**（对冲） | 谁先回用谁，慢的那条取消；`0`=关闭。跨境黑洞时能把 8~9 秒的等待压到 ~3 秒 |
+| `STRM_HEDGE_MS` | `2500` | 多久没响应就**并行开第二条连接**（对冲，cache hit 路径） | 谁先回用谁，慢的那条取消；`0`=关闭。跨境黑洞时能把 8~9 秒的等待压到 ~3 秒 |
+| `STRM_RESOLVE_HEDGE_MS` | `5000` | 同上，但用于 **cache miss 的解析路径** | 比 hit 长，因为冷解析本身要 ~15s；`0`=关闭（解析卡死时就只能等满超时） |
 | `STRM_RETRY_FAST_FAIL_MS` | `0` | 单次尝试超过这个耗时就不再重试（`0`=关闭） | **必须大于 `STRM_RESOLVE_TIMEOUT_MS` 才有意义**，否则慢路径的重试会被废掉 |
 | `STRM_KEEPALIVE` | 开 | `0`=关闭到上游的长连接池 | 跨境链路常被黑洞时最稳（每次重连多 ~200ms） |
 | `STRM_KEEPALIVE_MSECS` | `15000` | 空闲连接保活时长 | 上游/反代提前掐空闲连接时调小 |

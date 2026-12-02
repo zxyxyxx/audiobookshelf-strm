@@ -7,7 +7,7 @@ const assert = require('node:assert')
 
 const { loadStrmModules, makeRes, makeReq, streamOf } = require('./helpers/strmStubs')
 
-const ENV_KEYS = ['STRM_HEDGE_MS', 'STRM_STREAM_TIMEOUT_MS', 'STRM_RESOLVE_TIMEOUT_MS', 'STRM_STREAM_RETRY', 'STRM_URL_CACHE_MAX']
+const ENV_KEYS = ['STRM_HEDGE_MS', 'STRM_RESOLVE_HEDGE_MS', 'STRM_STREAM_TIMEOUT_MS', 'STRM_RESOLVE_TIMEOUT_MS', 'STRM_STREAM_RETRY', 'STRM_URL_CACHE_MAX']
 
 function fresh(env = {}) {
   for (const key of ENV_KEYS) delete process.env[key]
@@ -65,12 +65,12 @@ test('对冲关闭（STRM_HEDGE_MS=0）时只发一条请求', async () => {
   assert.strictEqual(calls, 1, '关闭对冲后不应有第二条并行请求')
 })
 
-test('对冲不用于 resolve 路径（避免重复打 OpenList）', async () => {
-  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '30' })
+test('resolve 路径响应快时不对冲（只有一条解析请求）', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '30', STRM_RESOLVE_HEDGE_MS: '30' })
   let calls = 0
   axios.setHandler(async (config) => {
     calls++
-    await wait(80) // 比对冲延迟还慢，但仍在 resolve 超时内
+    await wait(10) // 比对冲延迟还快
     return okResponse(config.url)
   })
 
@@ -78,7 +78,26 @@ test('对冲不用于 resolve 路径（避免重复打 OpenList）', async () =>
   await S.proxyRemoteStream('https://openlist.local/dav/resolve.m4a', makeReq(), res)
 
   assert.strictEqual(res.statusCode, 206)
-  assert.strictEqual(calls, 1, 'cache miss 走 runExclusive，只能有一条解析请求')
+  assert.strictEqual(calls, 1, '解析很快就回来，不该再发第二条')
+})
+
+test('resolve 卡死时会对冲（17:37 那 4 轨连续 504 的场景）', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_RESOLVE_HEDGE_MS: '40', STRM_RESOLVE_TIMEOUT_MS: '5000' })
+  let calls = 0
+  axios.setHandler(async (config) => {
+    calls++
+    if (calls === 1) return new Promise(() => {}) // 第一次解析永远不回音
+    return okResponse(config.url)
+  })
+
+  const startedAt = Date.now()
+  const res = makeRes()
+  await S.proxyRemoteStream('https://openlist.local/dav/resolve-dead.m4a', makeReq(), res)
+  const elapsed = Date.now() - startedAt
+
+  assert.strictEqual(res.statusCode, 206)
+  assert.strictEqual(calls, 2, '应并行发起第二次解析')
+  assert.ok(elapsed < 2000, `不该等到 5s 超时，实际 ${elapsed}ms`)
 })
 
 test('两条都失败时正常返回错误状态', async () => {

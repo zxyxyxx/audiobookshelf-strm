@@ -75,9 +75,13 @@ const STREAM_RETRY_COUNT = Number(process.env.STRM_STREAM_RETRY ?? 1)
 const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 0
 
 // Hedged requests: after this long without response headers, open a second
-// connection in parallel and take the first answer (see requestCachedWithHedge).
+// connection in parallel and take the first answer (see requestWithHedge).
 // 0 disables hedging.
 const HEDGE_MS = process.env.STRM_HEDGE_MS === '0' ? 0 : Number(process.env.STRM_HEDGE_MS) || 2500
+// Same idea for the resolve path (STRM -> OpenList -> CDN), but with a longer
+// delay: a legitimate cold resolve takes ~15s, and doubling every resolution
+// would hammer OpenList/Quark. 0 disables resolve hedging.
+const RESOLVE_HEDGE_MS = process.env.STRM_RESOLVE_HEDGE_MS === '0' ? 0 : Number(process.env.STRM_RESOLVE_HEDGE_MS) || 5000
 
 /**
  * Optional egress proxy for upstream requests.
@@ -843,7 +847,11 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // concurrent requests for the same track performs exactly one resolution.
   const resolveRemote = async (options = {}) => {
     const freshCachedUrl = getCachedRemoteUrl(remoteUrl)
-    const remoteRes = await requestRemoteStream(freshCachedUrl || remoteUrl, { timeoutMs: UPSTREAM_TIMEOUTS.resolve, ...options })
+    const remoteRes = await requestWithHedge(freshCachedUrl || remoteUrl, {
+      timeoutMs: UPSTREAM_TIMEOUTS.resolve,
+      hedgeMs: RESOLVE_HEDGE_MS,
+      fresh: options.fresh === true
+    })
     const resolvedUrl = extractResolvedUrl(remoteRes)
     if (resolvedUrl) {
       cacheRemoteUrl(remoteUrl, resolvedUrl)
@@ -851,18 +859,23 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     return remoteRes
   }
 
-  // Hedged request for the cache-hit path (a direct CDN fetch).
+  // Hedged request.
   //
   // A blackholed cross-border connection only surfaces when the timeout fires
-  // (8s by default), so the user stares at a spinner. Instead: if attempt 1 has
-  // not produced response headers within STRM_HEDGE_MS, open a second request on
-  // a *fresh* socket and take whichever answers first; the loser is cancelled.
-  // Typical result on the 2026-12-02 link: ~3s instead of ~9s.
+  // (8s stream / 12s resolve), so the user stares at a spinner. Instead: if
+  // attempt 1 has not produced response headers within `hedgeMs`, open a second
+  // request on a *fresh* socket and take whichever answers first; the loser is
+  // cancelled.
   //
-  // Not used for the resolve path: that one is serialized through runExclusive
-  // and duplicating it would hammer OpenList/Quark.
-  const requestCachedWithHedge = (cachedUrl) => {
-    if (!HEDGE_MS) return requestRemoteStream(cachedUrl, { timeoutMs: UPSTREAM_TIMEOUTS.stream })
+  // Used on both paths, with different delays:
+  //  - cache hit  (direct CDN)       : STRM_HEDGE_MS, default 2500ms
+  //  - cache miss (OpenList -> CDN)  : STRM_RESOLVE_HEDGE_MS, default 5000ms
+  //    Longer, because a legitimate cold resolve can take ~15s and doubling
+  //    every resolution would hammer OpenList/Quark.
+  const requestWithHedge = (url, options = {}) => {
+    const hedgeMs = options.hedgeMs || 0
+    const timeoutMs = options.timeoutMs || UPSTREAM_TIMEOUTS.stream
+    if (!hedgeMs) return requestRemoteStream(url, { fresh: options.fresh === true, timeoutMs })
 
     return new Promise((resolve, reject) => {
       let settled = false
@@ -886,15 +899,15 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
       const start = (fresh) => {
         const cancelSource = axios.CancelToken && axios.CancelToken.source ? axios.CancelToken.source() : null
-        const promise = requestRemoteStream(cachedUrl, {
+        const promise = requestRemoteStream(url, {
           fresh,
-          timeoutMs: UPSTREAM_TIMEOUTS.stream,
+          timeoutMs,
           ...(cancelSource ? { cancelToken: cancelSource.token } : {})
         })
         return { promise, cancelSource }
       }
 
-      first = start(false)
+      first = start(options.fresh === true)
       // A fast failure (403/404/5xx/reset) is a real answer: hand it to the
       // caller's retry loop instead of waiting for the hedge timer.
       first.promise.then(
@@ -904,13 +917,13 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
       timer = setTimeout(() => {
         if (settled) return
-        Logger.warn(`[STRM-PLAY] No response after ${HEDGE_MS}ms; opening a second connection in parallel`)
+        Logger.warn(`[STRM-PLAY] No response after ${hedgeMs}ms; opening a second connection in parallel`)
         hedge = start(true)
         hedge.promise.then(
           (result) => finish(resolve, result),
           (error) => finish(reject, error)
         )
-      }, HEDGE_MS)
+      }, hedgeMs)
     })
   }
 
@@ -936,7 +949,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     try {
       if (activeCachedUrl) {
         remoteRes = attempt === 0
-          ? await requestCachedWithHedge(activeCachedUrl)
+          ? await requestWithHedge(activeCachedUrl, { timeoutMs: UPSTREAM_TIMEOUTS.stream, hedgeMs: HEDGE_MS })
           : await requestRemoteStream(activeCachedUrl, { fresh: true, timeoutMs: UPSTREAM_TIMEOUTS.stream })
       } else {
         remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
@@ -963,7 +976,10 @@ async function proxyRemoteStream(remoteUrl, req, res) {
         break
       }
 
-      remoteUrlCache.delete(remoteUrl)
+      // Keep the cached signed URL on transient network errors: it is almost
+      // always still valid, and dropping it forces the retry through the slow
+      // resolve path (12s instead of 8s). Only an explicit auth/404 answer means
+      // the signature itself is bad — that is handled above.
       if (attempt + 1 < maxAttempts) {
         Logger.warn(
           `[STRM-PLAY] Transient upstream failure (status=${status || 'n/a'} code=${error.code || 'n/a'} after ${attemptElapsed}ms), retrying on a fresh connection (${attempt + 1}/${maxAttempts})`
