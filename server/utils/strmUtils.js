@@ -74,6 +74,11 @@ const STREAM_RETRY_COUNT = Number(process.env.STRM_STREAM_RETRY ?? 1)
 // (2026-12-02 03:31: 52s wait, then 504).
 const RETRY_FAST_FAIL_MS = Number(process.env.STRM_RETRY_FAST_FAIL_MS) || 0
 
+// Hedged requests: after this long without response headers, open a second
+// connection in parallel and take the first answer (see requestCachedWithHedge).
+// 0 disables hedging.
+const HEDGE_MS = process.env.STRM_HEDGE_MS === '0' ? 0 : Number(process.env.STRM_HEDGE_MS) || 2500
+
 /**
  * Optional egress proxy for upstream requests.
  *   STRM_UPSTREAM_PROXY=http://user:pass@proxy:7890
@@ -830,6 +835,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       headers,
       validateStatus: (status) => status >= 200 && status < 400,
       ...(options.fresh ? FRESH_AGENT_CONFIG : AGENT_CONFIG),
+      ...(options.cancelToken ? { cancelToken: options.cancelToken } : {}),
       ...UPSTREAM_PROXY_CONFIG
     })
 
@@ -843,6 +849,69 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       cacheRemoteUrl(remoteUrl, resolvedUrl)
     }
     return remoteRes
+  }
+
+  // Hedged request for the cache-hit path (a direct CDN fetch).
+  //
+  // A blackholed cross-border connection only surfaces when the timeout fires
+  // (8s by default), so the user stares at a spinner. Instead: if attempt 1 has
+  // not produced response headers within STRM_HEDGE_MS, open a second request on
+  // a *fresh* socket and take whichever answers first; the loser is cancelled.
+  // Typical result on the 2026-12-02 link: ~3s instead of ~9s.
+  //
+  // Not used for the resolve path: that one is serialized through runExclusive
+  // and duplicating it would hammer OpenList/Quark.
+  const requestCachedWithHedge = (cachedUrl) => {
+    if (!HEDGE_MS) return requestRemoteStream(cachedUrl, { timeoutMs: UPSTREAM_TIMEOUTS.stream })
+
+    return new Promise((resolve, reject) => {
+      let settled = false
+      let timer = null
+      let first = null
+      let hedge = null
+
+      const finish = (fn, value) => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        // Cancel whichever connection did not win.
+        for (const attempt of [first, hedge]) {
+          if (!attempt?.cancelSource) continue
+          try {
+            attempt.cancelSource.cancel('hedged: another connection answered first')
+          } catch (error) {}
+        }
+        fn(value)
+      }
+
+      const start = (fresh) => {
+        const cancelSource = axios.CancelToken && axios.CancelToken.source ? axios.CancelToken.source() : null
+        const promise = requestRemoteStream(cachedUrl, {
+          fresh,
+          timeoutMs: UPSTREAM_TIMEOUTS.stream,
+          ...(cancelSource ? { cancelToken: cancelSource.token } : {})
+        })
+        return { promise, cancelSource }
+      }
+
+      first = start(false)
+      // A fast failure (403/404/5xx/reset) is a real answer: hand it to the
+      // caller's retry loop instead of waiting for the hedge timer.
+      first.promise.then(
+        (result) => finish(resolve, result),
+        (error) => finish(reject, error)
+      )
+
+      timer = setTimeout(() => {
+        if (settled) return
+        Logger.warn(`[STRM-PLAY] No response after ${HEDGE_MS}ms; opening a second connection in parallel`)
+        hedge = start(true)
+        hedge.promise.then(
+          (result) => finish(resolve, result),
+          (error) => finish(reject, error)
+        )
+      }, HEDGE_MS)
+    })
   }
 
   // A speculative warm for this exact URL competes for the same (rate-limited)
@@ -865,9 +934,13 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     const activeCachedUrl = getCachedRemoteUrl(remoteUrl)
     const attemptStartedAtLocal = Date.now()
     try {
-      remoteRes = activeCachedUrl
-        ? await requestRemoteStream(activeCachedUrl, { fresh: attempt > 0, timeoutMs: UPSTREAM_TIMEOUTS.stream })
-        : await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
+      if (activeCachedUrl) {
+        remoteRes = attempt === 0
+          ? await requestCachedWithHedge(activeCachedUrl)
+          : await requestRemoteStream(activeCachedUrl, { fresh: true, timeoutMs: UPSTREAM_TIMEOUTS.stream })
+      } else {
+        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
+      }
       break
     } catch (error) {
       lastError = error
