@@ -1,10 +1,26 @@
 const axios = require('axios')
 const http = require('http')
 const https = require('https')
+const dns = require('dns')
 const Path = require('path')
 const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const { filePathToPOSIX } = require('./fileUtils')
+
+// Prefer IPv4 for upstream connections.
+//
+// An overseas server often has a broken IPv6 path to a CN CDN. Node then tries
+// every resolved address (happy-eyeballs, 250ms each) and gives up with
+// ETIMEDOUT after ~2.5s — exactly the "ETIMEDOUT after 2511-3138ms" failures in
+// the 2026-12-02 03:17 log, which were all connection-level, not response-level.
+// IPv4-first skips the dead path entirely. Disable with STRM_DNS_IPV4_FIRST=0.
+if (process.env.STRM_DNS_IPV4_FIRST !== '0') {
+  try {
+    dns.setDefaultResultOrder('ipv4first')
+  } catch (error) {
+    // Node without setDefaultResultOrder: nothing to do.
+  }
+}
 
 const STRM_COMMENT_PREFIXES = ['#', '//']
 const DEFAULT_PROBE_SKIP_PREFIXES = ['/CloudNAS']

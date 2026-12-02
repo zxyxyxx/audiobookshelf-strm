@@ -130,6 +130,7 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_RETRY_FAST_FAIL_MS` | `20000` | 单次尝试超过这个耗时就不再重试 | 默认允许「一次完整超时后再换新连接重试」；调小＝更快失败 |
 | `STRM_KEEPALIVE` | 开 | `0`=关闭到上游的长连接池 | 跨境链路常被黑洞时最稳（每次重连多 ~200ms） |
 | `STRM_KEEPALIVE_MSECS` | `15000` | 空闲连接保活时长 | 上游/反代提前掐空闲连接时调小 |
+| `STRM_DNS_IPV4_FIRST` | 开 | `0`=不强制 IPv4 优先 | 海外机器到国内 CDN 的 IPv6 常是黑洞，IPv6 优先会白等 ~2.5s |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
 | `STRM_WAIT_WARM_MS` | `20000` | 播放请求等待「同轨预热」完成的上限 | 冷解析要 15s 左右，比它小会让播放请求重复解析 |
 | `STRM_UPSTREAM_PROXY` | 空 | 出口代理 `http://user:pass@host:port` | `direct`=忽略环境里的 `HTTP(S)_PROXY` |
