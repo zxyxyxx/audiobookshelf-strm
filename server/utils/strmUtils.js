@@ -66,8 +66,14 @@ const UPSTREAM_TIMEOUTS = {
   // answers 500 ("context canceled"), and every retry restarts the walk.
   resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 45000,
   probe: Number(process.env.STRM_PROBE_TIMEOUT_MS) || 10000,
-  warm: Number(process.env.STRM_WARM_TIMEOUT_MS) || 30000
+  // A warm runs the *same* resolution walk as a play request, so it must be
+  // allowed at least as long. With a hard-coded 30s the warm was cut off before
+  // the walk finished on a big folder and logged
+  // "Warm failed: timeout of 30000ms exceeded" every time (2026-12-03 log),
+  // leaving the next track cold right when playback needed it.
+  warm: Number(process.env.STRM_WARM_TIMEOUT_MS) || 0
 }
+UPSTREAM_TIMEOUTS.warm = UPSTREAM_TIMEOUTS.warm || UPSTREAM_TIMEOUTS.resolve + 10000
 // Extra attempts for transient upstream failures (5xx / connection resets).
 const STREAM_RETRY_COUNT = Number(process.env.STRM_STREAM_RETRY ?? 1)
 // Optional early-abort guard: stop retrying once a single attempt has burned
@@ -1433,10 +1439,11 @@ async function warmRemoteUrl(remoteUrl, options = {}) {
       }
     }
     if (options.priority) {
-      // User-initiated warm: skip the background queue.
-      await runWarm()
+      // User-initiated warm: skip the background queue, but still share the
+      // global walk budget so it cannot race a play resolve.
+      await resolveLimiter(runWarm)
     } else {
-      await warmLimiter(runWarm)
+      await warmLimiter(() => resolveLimiter(runWarm))
     }
   } catch (error) {
     if (axios.isCancel?.(error) || error?.code === 'ERR_CANCELED') {
@@ -1501,6 +1508,7 @@ async function waitForWarm(remoteUrl, timeoutMs = Number(process.env.STRM_WAIT_W
 module.exports.waitForWarm = waitForWarm
 
 // Exposed for unit tests and diagnostics.
+module.exports.UPSTREAM_TIMEOUTS = UPSTREAM_TIMEOUTS
 module.exports.describePath = describePath
 module.exports.redactUrl = redactUrl
 module.exports.parseDirectUrlMap = parseDirectUrlMap

@@ -125,7 +125,7 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_STREAM_TIMEOUT_MS` | `15000` | **cache hit** 时拉流超时（只打 CDN） | 跨境黑洞多建议调小到 `8000`，失败快、重试快 |
 | `STRM_RESOLVE_TIMEOUT_MS` | `45000` | **cache miss** 时解析超时 | 解析要**翻云盘目录**（1500 集 = 15+ 页 API），掐太短会中断并让 OpenList 回 500 |
 | `STRM_PROBE_TIMEOUT_MS` | `10000` | 探测/取大小超时 | 跨洲建议 `20000` |
-| `STRM_WARM_TIMEOUT_MS` | `30000` | 预热与续签超时 | 跨洲建议 `60000` |
+| `STRM_WARM_TIMEOUT_MS` | `RESOLVE+10s`（默认 55s） | 预热与续签超时 | **必须 ≥ `STRM_RESOLVE_TIMEOUT_MS`**，否则预热会在翻目录途中被掐断（就是「预热经常失败」的原因） |
 | `STRM_STREAM_RETRY` | `1` | 瞬时失败（5xx/连接重置/超时）重试次数 | 每次重试都换新连接；`0`=关闭 |
 | `STRM_HEDGE_MS` | `2500` | 多久没响应就**并行开第二条连接**（对冲，cache hit 路径） | 谁先回用谁，慢的那条取消；`0`=关闭。跨境黑洞时能把 8~9 秒的等待压到 ~3 秒 |
 | `STRM_RESOLVE_HEDGE_MS` | `0` | 解析路径的对冲延迟（默认**关闭**） | 解析 = 列目录，并行两条 = 双倍夸克请求 → 会触发限流；只有云盘列表很快时才设 5000 |
