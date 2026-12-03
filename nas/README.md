@@ -137,6 +137,8 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_DISK_CACHE_MB` | `512` | 缓存总上限（MB），LRU 淘汰 | 6MB/轨的话约 85 轨（≈30~40 小时音频），够「当前+下一轨」绰绰有余 |
 | `STRM_DISK_CACHE_TTL_HOURS` | `168` | 缓存保留多少小时（7 天） | 超期自动删除重取；`0`=永不过期（只按容量 LRU） |
 | `STRM_DISK_CACHE_MAX_FILE_MB` | `64` | 单文件超过这个大小就不缓存 | 防止单个大文件把缓存挤爆 |
+| `STRM_RESOLVE_CONCURRENCY` | `2` | 同时进行的**冷解析**上限 | 一次解析 = OpenList 翻一遍云盘目录（15+ 页）；并发太多会触发夸克限流 |
+| `STRM_WARM_RETRY_MS` | `8000` | 预热失败后多久在后台重试一次（`0`=不重试） | 预热失败会让下一轨变成冷解析，落在播放关键路径上 |
 | `STRM_BREAKER_THRESHOLD` | `3` | 连续多少次 5xx 就熔断（`0`=关闭） | 上游持续 500 时（OpenList 挂了 / 夸克限流）快速失败，不再每次白等 36~60 秒 |
 | `STRM_BREAKER_COOLDOWN_MS` | `30000` | 熔断后多久放一个请求探路 | 探路成功即恢复 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |

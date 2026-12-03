@@ -136,6 +136,14 @@ const refreshTimers = new Map()
 // URLs currently being pre-warmed (dedupes concurrent warms).
 const warmingUrls = new Set()
 
+// URLs that already got their one background warm retry (see warmRemoteUrl).
+const warmRetried = new Set()
+
+// A failed warm leaves the *next* track cold, so its resolve then happens during
+// playback (a full directory walk in the critical path). Retry once in the
+// background after this delay; 0 disables the retry.
+const WARM_RETRY_DELAY_MS = Number(process.env.STRM_WARM_RETRY_MS ?? 8000) || 0
+
 // Cancellation handles for in-flight warms, so a real playback request can kill
 // a speculative warm that is competing for the same upstream connection.
 // (axios 0.27 has no AbortSignal support, so CancelToken is used.)
@@ -149,6 +157,15 @@ const coldResolveTails = new Map()
 // Global limiter for background pre-warms so multi-user playback cannot flood
 // the cloud API with speculative requests.
 const warmLimiter = createConcurrencyLimiter(Number(process.env.STRM_PRELOAD_CONCURRENCY) || 2)
+
+// Global limiter for cold resolutions. One resolve is not one HTTP call: OpenList
+// walks the cloud directory page by page to find the file id (the 2026-12-03 log
+// shows method=list with page_index up to 19, i.e. 15+ Quark calls for a
+// 1500-track folder). N concurrent resolves therefore mean N concurrent walks,
+// which is exactly what pushed Quark into rate limiting. Two slots keep
+// "current + next track" parallel while stopping a burst of seeks from launching
+// ten walks at once.
+const resolveLimiter = createConcurrencyLimiter(Math.max(1, Number(process.env.STRM_RESOLVE_CONCURRENCY) || 2))
 
 /**
  * Minimal promise concurrency limiter.
@@ -1255,7 +1272,9 @@ async function proxyRemoteStream(remoteUrl, req, res) {
           ? await requestWithHedge(activeCachedUrl, { timeoutMs: UPSTREAM_TIMEOUTS.stream, hedgeMs: HEDGE_MS })
           : await requestRemoteStream(activeCachedUrl, { fresh: true, timeoutMs: UPSTREAM_TIMEOUTS.stream })
       } else {
-        remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
+        // Serialise per URL *and* cap global concurrency: every slot here is a
+        // full directory walk on the cloud side.
+        remoteRes = await resolveLimiter(() => runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 })))
       }
       noteUpstreamSuccess()
       break
@@ -1424,6 +1443,15 @@ async function warmRemoteUrl(remoteUrl, options = {}) {
       Logger.info('[STRM-PRELOAD] Warm cancelled: a real playback request took over')
     } else {
       Logger.warn(`[STRM-PRELOAD] Warm failed: ${error.message || error}`)
+      if (WARM_RETRY_DELAY_MS > 0 && !warmRetried.has(remoteUrl)) {
+        warmRetried.add(remoteUrl)
+        const timer = setTimeout(() => {
+          warmRetried.delete(remoteUrl)
+          if (getCachedRemoteUrl(remoteUrl)) return
+          warmRemoteUrl(remoteUrl, { priority: false }).catch(() => {})
+        }, WARM_RETRY_DELAY_MS)
+        if (typeof timer.unref === 'function') timer.unref()
+      }
     }
   } finally {
     warmingUrls.delete(remoteUrl)
