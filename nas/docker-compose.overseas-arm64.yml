@@ -34,10 +34,13 @@ services:
       - STRM_ALLOWED_LOCAL_ROOTS=/cloud,/audiobooks   # 安全项：限制 .strm 里的本地路径
       # ---- 跨洲网络 / cross-border network ----
       - STRM_STREAM_TIMEOUT_MS=8000      # cache hit 只打 CDN：黑洞要快速失败才好重试
-      - STRM_RESOLVE_TIMEOUT_MS=20000    # cache miss 要走 OpenList→夸克 API（实测最慢 14.6s）
+      - STRM_RESOLVE_TIMEOUT_MS=45000    # cache miss 要翻云盘目录（1500 集 = 15+ 页 API），别掐短
       - STRM_PROBE_TIMEOUT_MS=20000      # 探测超时（默认 10s）
       - STRM_WARM_TIMEOUT_MS=60000       # 预热/续签超时（默认 30s）
-      - STRM_STREAM_RETRY=2              # 最多 3 次尝试，每次换新连接
+      - STRM_STREAM_RETRY=1              # 最多 2 次尝试（解析失败重试会重新列目录，代价高）
+      # - STRM_RESOLVE_HEDGE_MS=5000     # 解析对冲，默认关闭：并行两条 = 双倍夸克请求
+      - STRM_BREAKER_THRESHOLD=3         # 连续 3 次 5xx 熔断，避免持续白等
+      - STRM_BREAKER_COOLDOWN_MS=30000
       # - STRM_RETRY_FAST_FAIL_MS=60000  # 可选：单次尝试超时就不再重试（必须 > RESOLVE 超时）
       - STRM_KEEPALIVE=1                 # 0=关闭到上游的长连接池（跨境链路被黑洞时最稳）
       - STRM_PRELOAD_SESSION_DELAY_MS=8000   # 会话启动预热延迟；别调小，会和首播抢 OpenList

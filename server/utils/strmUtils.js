@@ -58,10 +58,13 @@ const UPSTREAM_TIMEOUTS = {
   // Cache HIT: the request only talks to the CDN. Keep this short so a
   // blackholed cross-border connection is detected fast and retried.
   stream: Number(process.env.STRM_STREAM_TIMEOUT_MS) || 15000,
-  // Cache MISS: has to walk STRM -> OpenList -> Quark API. 20s covers the cold
-  // resolves seen in practice (14.6s worst) while keeping a timed-out attempt
-  // short enough that the retry still happens within a sane total.
-  resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 20000,
+  // Cache MISS: resolving a path on a cloud drive is not a single API call.
+  // OpenList has to LIST the parent directory to find the file's id, and a
+  // 1500-track audiobook folder means 15+ paginated calls to Quark
+  // (`method=list&page_index=14&page_size=100` in the 2026-12-03 log). 45s lets
+  // that walk finish; cutting it at 12s aborts the walk mid-way, OpenList
+  // answers 500 ("context canceled"), and every retry restarts the walk.
+  resolve: Number(process.env.STRM_RESOLVE_TIMEOUT_MS) || 45000,
   probe: Number(process.env.STRM_PROBE_TIMEOUT_MS) || 10000,
   warm: Number(process.env.STRM_WARM_TIMEOUT_MS) || 30000
 }
@@ -82,7 +85,12 @@ const HEDGE_MS = process.env.STRM_HEDGE_MS === '0' ? 0 : Number(process.env.STRM
 // Same idea for the resolve path (STRM -> OpenList -> CDN), but with a longer
 // delay: a legitimate cold resolve takes ~15s, and doubling every resolution
 // would hammer OpenList/Quark. 0 disables resolve hedging.
-const RESOLVE_HEDGE_MS = process.env.STRM_RESOLVE_HEDGE_MS === '0' ? 0 : Number(process.env.STRM_RESOLVE_HEDGE_MS) || 5000
+// Hedging is OFF by default on the resolve path: a resolve makes OpenList walk
+// the cloud directory listing (15+ paginated Quark calls for a 1500-track
+// folder), so a second parallel resolve doubles that walk and is exactly what
+// drives Quark into rate limiting (2026-12-03 21:54 outage). Opt in with
+// STRM_RESOLVE_HEDGE_MS=<ms> only if your cloud drive lists quickly.
+const RESOLVE_HEDGE_MS = Number(process.env.STRM_RESOLVE_HEDGE_MS) || 0
 
 /**
  * Optional egress proxy for upstream requests.
