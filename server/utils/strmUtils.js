@@ -902,6 +902,12 @@ const DISK_CACHE_MAX_FILE_BYTES = (Number(process.env.STRM_DISK_CACHE_MAX_FILE_M
 // replaced on the cloud (same name, new content) cannot be served stale bytes.
 // 0 disables the age check (LRU by size only).
 const DISK_CACHE_TTL_MS = (Number(process.env.STRM_DISK_CACHE_TTL_HOURS ?? 168) || 0) * 60 * 60 * 1000
+// The player closes the socket as soon as it has buffered enough, so a cache
+// write rarely reaches 100% on its own. Once at least this share of the file has
+// arrived, the remainder is fetched in the background (one at a time) so seeks
+// and replays are local afterwards. Below it the partial file is discarded.
+const CACHE_COMPLETE_MIN_RATIO = Number(process.env.STRM_DISK_CACHE_MIN_RATIO) || 0.3
+const cacheCompleteLimiter = createConcurrencyLimiter(1)
 const diskCacheState = { dir: null }
 
 function getDiskCacheDir() {
@@ -1025,12 +1031,28 @@ function getCacheTarget(remoteRes, remoteUrl) {
  * Tee the upstream body into the cache. The file only appears in the cache once
  * every byte arrived — a truncated download must never be served later.
  */
-function startCacheWrite(target, dataStream) {
+function startCacheWrite(target, dataStream, resolvedUrl) {
   const dataPath = Path.join(target.dir, target.key + '.bin')
   const metaPath = Path.join(target.dir, target.key + '.json')
   const tmpPath = dataPath + '.part'
   let written = 0
   let writeStream
+  let settled = false
+
+  const discard = () => {
+    try {
+      fs.unlinkSync(tmpPath)
+    } catch (error) {}
+  }
+  const finalize = () => {
+    try {
+      fs.renameSync(tmpPath, dataPath)
+      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now() }))
+      evictDiskCache()
+    } catch (error) {
+      discard()
+    }
+  }
 
   try {
     fs.ensureDirSync?.(target.dir)
@@ -1041,30 +1063,98 @@ function startCacheWrite(target, dataStream) {
     return
   }
 
-  const abort = () => {
-    try {
-      writeStream.destroy()
-      fs.unlinkSync(tmpPath)
-    } catch (error) {}
-  }
-  writeStream.on('error', abort)
+  writeStream.on('error', () => {
+    settled = true
+    discard()
+  })
   dataStream.on('data', (chunk) => {
     written += chunk.length
   })
-  dataStream.on('error', abort)
-  dataStream.on('aborted', abort)
+  // The player buffers ahead and then closes the socket, so a full-file request
+  // usually ends in 'aborted' rather than 'end'. Flush what we have and let the
+  // 'finish' handler decide (2026-12-04 00:31 log: 1193 was requested as a whole
+  // file at 00:00 yet was still a cache miss half an hour later).
+  const stopWrite = () => {
+    try {
+      writeStream.end()
+    } catch (error) {}
+  }
+  dataStream.on('aborted', stopWrite)
+  dataStream.on('error', stopWrite)
   dataStream.pipe(writeStream)
+
   // Finalise on the write stream's 'finish' (all bytes flushed, handle closed),
   // not on the source's 'end': on Windows the temp file may still be locked at
   // 'end', which made renameSync fail and silently skipped caching.
   writeStream.on('finish', () => {
-    if (written !== target.size) return abort()
+    if (settled) return
+    settled = true
+    if (written >= target.size) return finalize()
+    if (!resolvedUrl || written < target.size * CACHE_COMPLETE_MIN_RATIO) return discard()
+    completeCacheInBackground(target, resolvedUrl, written, tmpPath, dataPath, metaPath)
+  })
+}
+
+/**
+ * Finish a cache file whose client went away early: fetch the remaining bytes
+ * with a Range request and append them. Without this the cache never completes
+ * for any track the player does not stream to the very end, which is all of them.
+ *
+ * @param {{ dir: string, key: string, size: number }} target
+ * @param {string} resolvedUrl
+ * @param {number} from byte offset already written
+ */
+function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath, metaPath) {
+  cacheCompleteLimiter(async () => {
+    const discard = () => {
+      try {
+        fs.unlinkSync(tmpPath)
+      } catch (error) {}
+    }
     try {
+      const remoteRes = await axios({
+        method: 'get',
+        url: resolvedUrl,
+        responseType: 'stream',
+        maxRedirects: 10,
+        timeout: UPSTREAM_TIMEOUTS.warm,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Cache',
+          'Accept-Encoding': 'identity',
+          Range: `bytes=${from}-${target.size - 1}`
+        },
+        validateStatus: (status) => status >= 200 && status < 400,
+        ...AGENT_CONFIG,
+        ...UPSTREAM_PROXY_CONFIG
+      })
+
+      // Only append when the server honoured the offset; a 200 here would
+      // duplicate the head of the file.
+      const contentRange = String(remoteRes.headers['content-range'] || '')
+      const match = /bytes\s+(\d+)-(\d+)\//.exec(contentRange)
+      if (remoteRes.status !== 206 || !match || Number(match[1]) !== from) {
+        try {
+          remoteRes.data.destroy()
+        } catch (error) {}
+        return discard()
+      }
+
+      const appendStream = fs.createWriteStream(tmpPath, { flags: 'a' })
+      remoteRes.data.pipe(appendStream)
+      await new Promise((resolve, reject) => {
+        appendStream.on('finish', resolve)
+        appendStream.on('error', reject)
+        remoteRes.data.on('error', reject)
+      })
+
+      const stat = fs.statSync(tmpPath)
+      if (stat.size !== target.size) return discard()
       fs.renameSync(tmpPath, dataPath)
       fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now() }))
       evictDiskCache()
+      Logger.info(`[STRM-PLAY] Completed disk cache in the background (size=${target.size})`)
     } catch (error) {
-      abort()
+      discard()
     }
   })
 }
@@ -1371,7 +1461,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   const cacheTarget = getCacheTarget(remoteRes, remoteUrl)
   if (cacheTarget) {
     Logger.info(`[STRM-PLAY] caching track to disk (size=${cacheTarget.size})`)
-    startCacheWrite(cacheTarget, remoteRes.data)
+    startCacheWrite(cacheTarget, remoteRes.data, extractResolvedUrl(remoteRes) || activeCachedUrl)
   }
 
   remoteRes.data.pipe(res)
