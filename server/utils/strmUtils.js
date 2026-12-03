@@ -777,6 +777,47 @@ function isTransientUpstreamError(error) {
 }
 module.exports.isTransientUpstreamError = isTransientUpstreamError
 
+// --- Upstream circuit breaker ------------------------------------------------
+// A sustained burst of HTTP 5xx means the upstream itself is failing, not the
+// network: retrying every request 3x with a 12-20s timeout turns a ten minute
+// outage into 36-60s hangs per track (2026-12-03 21:54 log: every uncached track
+// returned 500 after 36-68s). After STRM_BREAKER_THRESHOLD consecutive 5xx
+// answers the breaker opens and requests fail fast with 503 for
+// STRM_BREAKER_COOLDOWN_MS; after that one request probes upstream again.
+// STRM_BREAKER_THRESHOLD=0 disables it.
+const BREAKER_THRESHOLD = process.env.STRM_BREAKER_THRESHOLD === '0' ? 0 : Number(process.env.STRM_BREAKER_THRESHOLD) || 3
+const BREAKER_COOLDOWN_MS = Number(process.env.STRM_BREAKER_COOLDOWN_MS) || 30000
+const breakerState = { failures: 0, openedUntil: 0 }
+
+function isBreakerOpen(now = Date.now()) {
+  if (!BREAKER_THRESHOLD) return false
+  if (breakerState.openedUntil && now >= breakerState.openedUntil) {
+    // Cooldown elapsed: half-open, let the next request probe upstream.
+    breakerState.openedUntil = 0
+    breakerState.failures = 0
+    return false
+  }
+  return now < breakerState.openedUntil
+}
+
+function noteUpstreamFailure(status, now = Date.now()) {
+  if (!BREAKER_THRESHOLD || !status || status < 500) return
+  breakerState.failures++
+  if (breakerState.failures >= BREAKER_THRESHOLD) {
+    breakerState.openedUntil = now + BREAKER_COOLDOWN_MS
+    breakerState.failures = 0
+    Logger.warn(`[STRM-PLAY] Upstream answered 5xx ${BREAKER_THRESHOLD} times in a row; failing fast for ${Math.round(BREAKER_COOLDOWN_MS / 1000)}s`)
+  }
+}
+
+function noteUpstreamSuccess() {
+  breakerState.failures = 0
+}
+
+module.exports.isBreakerOpen = isBreakerOpen
+module.exports.noteUpstreamFailure = noteUpstreamFailure
+module.exports.noteUpstreamSuccess = noteUpstreamSuccess
+
 const AUDIO_MIME_BY_EXT = {
   m4a: 'audio/mp4',
   m4b: 'audio/mp4',
@@ -1049,6 +1090,13 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     if (serveCachedTrack(req, res, cachedTrack, remoteUrl)) return
   }
 
+  // Breaker: the upstream has been answering 5xx for a while. Fail fast instead
+  // of stacking 3 attempts x 12-20s onto every track request.
+  if (isBreakerOpen()) {
+    Logger.debug(`[STRM-PLAY] Circuit breaker open; failing fast for ${describePath(remoteUrl)}`)
+    return res.sendStatus(503)
+  }
+
   const headers = {
     'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Relay',
     // Do not let axios negotiate gzip for byte ranges. Audio players need the
@@ -1201,10 +1249,12 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       } else {
         remoteRes = await runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 }))
       }
+      noteUpstreamSuccess()
       break
     } catch (error) {
       lastError = error
       const status = error.response?.status
+      noteUpstreamFailure(status)
 
       // A cached signed URL may have been invalidated early: drop it and retry
       // through the original STRM target so playback recovers without rescanning.
