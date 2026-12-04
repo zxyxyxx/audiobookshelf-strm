@@ -920,6 +920,11 @@ const diskCacheState = { dir: null }
 // connection for the same data (2026-12-04 15:41: the cache write and a 5MB
 // range request competed for the same lossy link and the range request 504'd).
 const cacheWrites = new Map()
+// Play requests currently being served per URL. Cloud drives throttle (or stall)
+// two concurrent downloads of the same file, so a cache write must never run
+// beside a player request for the same track (2026-12-04 16:19: the tee and the
+// player's range request stalled each other for 58s with zero bytes moved).
+const activeUrlRequests = new Map()
 // Only serve from a half-written file when it can satisfy at least this many
 // bytes, otherwise the player would spin on tiny truncated ranges.
 const PARTIAL_CACHE_MIN_BYTES = (Number(process.env.STRM_PARTIAL_CACHE_MIN_KB) || 256) * 1024
@@ -1141,6 +1146,9 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
       writeStream.end()
     } catch (error) {}
   }
+  // Exposed so a second play request for the same track can stop the tee: two
+  // concurrent downloads of one file make the cloud drive stall both.
+  writeState.stop = stopWrite
   dataStream.on('aborted', stopWrite)
   dataStream.on('error', stopWrite)
   dataStream.pipe(writeStream)
@@ -1297,6 +1305,26 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     Logger.debug(`[STRM-PLAY] Circuit breaker open; failing fast for ${describePath(remoteUrl)}`)
     return res.sendStatus(503)
   }
+
+  // Track how many requests are being served for this track. A second one means
+  // the player wants another range right now, so any in-flight cache write for
+  // the same file must stop competing for the (throttled) upstream connection.
+  const concurrentRequests = (activeUrlRequests.get(remoteUrl) || 0) + 1
+  activeUrlRequests.set(remoteUrl, concurrentRequests)
+  if (concurrentRequests > 1) {
+    const runningWrite = cacheWrites.get(remoteUrl)
+    if (runningWrite?.stop) {
+      Logger.info(`[STRM-PLAY] Second request for this track; pausing its disk cache write`)
+      runningWrite.stop()
+    }
+  }
+  const releaseRequestSlot = () => {
+    const remaining = (activeUrlRequests.get(remoteUrl) || 1) - 1
+    if (remaining <= 0) activeUrlRequests.delete(remoteUrl)
+    else activeUrlRequests.set(remoteUrl, remaining)
+  }
+  res.on('close', releaseRequestSlot)
+  res.on('finish', releaseRequestSlot)
 
   const headers = {
     'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Relay',
@@ -1543,10 +1571,15 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   })
 
   // Tee a complete file into the disk cache while it streams to the client.
+  // Only when this is the *only* request for the track: a second concurrent
+  // download of the same file makes the cloud drive stall both (2026-12-04 16:19:
+  // the tee and a range request moved zero bytes for 58s).
   const cacheTarget = getCacheTarget(remoteRes, remoteUrl)
-  if (cacheTarget) {
+  if (cacheTarget && !(activeUrlRequests.get(remoteUrl) > 1)) {
     Logger.info(`[STRM-PLAY] caching track to disk (size=${cacheTarget.size})`)
     startCacheWrite(cacheTarget, remoteRes.data, extractResolvedUrl(remoteRes) || activeCachedUrl)
+  } else if (cacheTarget) {
+    Logger.info(`[STRM-PLAY] skipping disk cache for this request (another request for the same track is active)`)
   }
 
   remoteRes.data.pipe(res)
