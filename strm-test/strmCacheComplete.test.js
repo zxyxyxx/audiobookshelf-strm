@@ -81,3 +81,35 @@ test('读得太少（低于 STRM_DISK_CACHE_MIN_RATIO）不补全，直接丢弃
   await wait(150)
   assert.ok(!fs.existsSync(Path.join(target.dir, 'tiny.bin')), '不该生成缓存')
 })
+
+test('落盘未完成时，已下载的字节直接从 .part 提供（不再抢上游）', () => {
+  const { strmUtils: S } = fresh({})
+  const part = Path.join(tmpRoot, 'inflight.part')
+  fs.writeFileSync(part, Buffer.alloc(2 * 1024 * 1024, 65)) // 2MB 已下载
+  const state = { tmpPath: part, size: 6518836, written: 2 * 1024 * 1024 }
+
+  const res = makeRes()
+  const ok = S.servePartialCache(makeReq({ range: 'bytes=1048576-6518835' }), res, state, 'https://x/y.m4a')
+  assert.strictEqual(ok, true, '应命中半成品缓存')
+  assert.strictEqual(res.statusCode, 206)
+  assert.strictEqual(res.headers['content-range'], 'bytes 1048576-2097151/6518836')
+  assert.strictEqual(res.headers['content-length'], 1048576)
+})
+
+test('请求的起点还没下载到 → 交回上游', () => {
+  const { strmUtils: S } = fresh({})
+  const part = Path.join(tmpRoot, 'inflight2.part')
+  fs.writeFileSync(part, Buffer.alloc(1024 * 1024, 65)) // 只有 1MB
+  const state = { tmpPath: part, size: 6518836, written: 1024 * 1024 }
+  const res = makeRes()
+  assert.strictEqual(S.servePartialCache(makeReq({ range: 'bytes=5000000-6518835' }), res, state, 'https://x/y.m4a'), false)
+})
+
+test('已下载不足 STRM_PARTIAL_CACHE_MIN_KB → 交回上游', () => {
+  const { strmUtils: S } = fresh({})
+  const part = Path.join(tmpRoot, 'inflight3.part')
+  fs.writeFileSync(part, Buffer.alloc(100 * 1024, 65)) // 100KB < 256KB
+  const state = { tmpPath: part, size: 6518836, written: 100 * 1024 }
+  const res = makeRes()
+  assert.strictEqual(S.servePartialCache(makeReq({ range: 'bytes=0-6518835' }), res, state, 'https://x/y.m4a'), false)
+})

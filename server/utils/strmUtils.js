@@ -910,6 +910,16 @@ const CACHE_COMPLETE_MIN_RATIO = Number(process.env.STRM_DISK_CACHE_MIN_RATIO) |
 const cacheCompleteLimiter = createConcurrencyLimiter(1)
 const diskCacheState = { dir: null }
 
+// Cache writes currently in flight: url -> { tmpPath, size, written }.
+// While a track is being written to disk, the player's range requests can be
+// served from the bytes already on disk instead of opening a *second* upstream
+// connection for the same data (2026-12-04 15:41: the cache write and a 5MB
+// range request competed for the same lossy link and the range request 504'd).
+const cacheWrites = new Map()
+// Only serve from a half-written file when it can satisfy at least this many
+// bytes, otherwise the player would spin on tiny truncated ranges.
+const PARTIAL_CACHE_MIN_BYTES = (Number(process.env.STRM_PARTIAL_CACHE_MIN_KB) || 256) * 1024
+
 function getDiskCacheDir() {
   if (diskCacheState.dir) return diskCacheState.dir
   const metadataPath = global.MetadataPath
@@ -1004,6 +1014,44 @@ function serveCachedTrack(req, res, entry, remoteUrl) {
 }
 
 /**
+ * Serve a range from a cache file that is still being written.
+ *
+ * The player asks for a large range while the tee is still downloading the same
+ * file, so the two would fight over the link (2026-12-04 15:41: a 5MB range 504'd
+ * while the cache write was in flight). Anything already on disk is served
+ * locally, and the response is a legal short 206 — the player asks for the rest.
+ *
+ * @returns {boolean} false when the request should go upstream instead
+ */
+function servePartialCache(req, res, state, remoteUrl) {
+  if (!state || !state.written) return false
+  const range = req.headers.range
+  if (!range) return false
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+  if (!match) return false
+  const start = match[1] === '' ? null : Number(match[1])
+  let end = match[2] === '' ? null : Number(match[2])
+  // Suffix ranges and full-file requests keep going upstream: a short answer for
+  // "give me everything" would confuse players more than it helps.
+  if (start === null) return false
+  if (end === null || end >= state.size) end = state.size - 1
+
+  const available = Math.min(state.written, state.size)
+  if (start >= available) return false
+  if (available - start < PARTIAL_CACHE_MIN_BYTES) return false
+
+  const serveEnd = Math.min(end, available - 1)
+  const mime = mimeForUrl(remoteUrl)
+  res.setHeader('Accept-Ranges', 'bytes')
+  if (mime) res.setHeader('Content-Type', mime)
+  res.status(206)
+  res.setHeader('Content-Range', `bytes ${start}-${serveEnd}/${state.size}`)
+  res.setHeader('Content-Length', serveEnd - start + 1)
+  fs.createReadStream(state.tmpPath, { start, end: serveEnd }).pipe(res)
+  return true
+}
+
+/**
  * Decide whether an upstream response is a complete file worth caching.
  *
  * @returns {{ dir: string, key: string, size: number }|null}
@@ -1042,11 +1090,13 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
   let settled = false
 
   const discard = () => {
+    if (target.url) cacheWrites.delete(target.url)
     try {
       fs.unlinkSync(tmpPath)
     } catch (error) {}
   }
   const finalize = () => {
+    if (target.url) cacheWrites.delete(target.url)
     try {
       fs.renameSync(tmpPath, dataPath)
       fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
@@ -1065,12 +1115,18 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
     return
   }
 
+  // Publish the in-flight write so range requests can be served from the bytes
+  // already on disk instead of opening a competing upstream connection.
+  const writeState = { tmpPath, size: target.size, written: 0 }
+  if (target.url) cacheWrites.set(target.url, writeState)
+
   writeStream.on('error', () => {
     settled = true
     discard()
   })
   dataStream.on('data', (chunk) => {
     written += chunk.length
+    writeState.written = written
   })
   // The player buffers ahead and then closes the socket, so a full-file request
   // usually ends in 'aborted' rather than 'end'. Flush what we have and let the
@@ -1093,7 +1149,7 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
     settled = true
     if (written >= target.size) return finalize()
     if (!resolvedUrl || written < target.size * CACHE_COMPLETE_MIN_RATIO) return discard()
-    completeCacheInBackground(target, resolvedUrl, written, tmpPath, dataPath, metaPath)
+    completeCacheInBackground(target, resolvedUrl, written, tmpPath, dataPath, metaPath, writeState)
   })
 }
 
@@ -1106,9 +1162,10 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
  * @param {string} resolvedUrl
  * @param {number} from byte offset already written
  */
-function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath, metaPath) {
+function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath, metaPath, writeState) {
   cacheCompleteLimiter(async () => {
     const discard = () => {
+      if (target.url) cacheWrites.delete(target.url)
       try {
         fs.unlinkSync(tmpPath)
       } catch (error) {}
@@ -1142,6 +1199,11 @@ function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath,
       }
 
       const appendStream = fs.createWriteStream(tmpPath, { flags: 'a' })
+      if (writeState) {
+        remoteRes.data.on('data', (chunk) => {
+          writeState.written += chunk.length
+        })
+      }
       remoteRes.data.pipe(appendStream)
       await new Promise((resolve, reject) => {
         appendStream.on('finish', resolve)
@@ -1151,6 +1213,7 @@ function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath,
 
       const stat = fs.statSync(tmpPath)
       if (stat.size !== target.size) return discard()
+      if (target.url) cacheWrites.delete(target.url)
       fs.renameSync(tmpPath, dataPath)
       fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
       evictDiskCache()
@@ -1192,6 +1255,7 @@ function evictDiskCache() {
 }
 module.exports.getCachedTrack = getCachedTrack
 module.exports.serveCachedTrack = serveCachedTrack
+module.exports.servePartialCache = servePartialCache
 module.exports.getCacheTarget = getCacheTarget
 module.exports.startCacheWrite = startCacheWrite
 module.exports.mimeForUrl = mimeForUrl
@@ -1211,6 +1275,16 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   if (cachedTrack) {
     Logger.info(`[STRM-PLAY] mode=disk-cache source=${describePath(remoteUrl)} size=${cachedTrack.size} range=${describeRange(req.headers.range)}`)
     if (serveCachedTrack(req, res, cachedTrack, remoteUrl)) return
+  }
+
+  // A cache write for this track is still in flight: serve whatever bytes are
+  // already on disk instead of opening a second upstream connection for them.
+  const inFlightWrite = cacheWrites.get(remoteUrl)
+  if (inFlightWrite) {
+    if (servePartialCache(req, res, inFlightWrite, remoteUrl)) {
+      Logger.info(`[STRM-PLAY] mode=disk-cache-partial source=${describePath(remoteUrl)} have=${inFlightWrite.written} size=${inFlightWrite.size} range=${describeRange(req.headers.range)}`)
+      return
+    }
   }
 
   // Breaker: the upstream has been answering 5xx for a while. Fail fast instead
