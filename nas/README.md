@@ -176,6 +176,29 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | 建会话解析上限（`STRM_SESSION_RESOLVE_LIMIT`） | 500 集播客打开会话时逐集读 `.strm` 的等待（服务端按需解析，功能不受影响） |
 | 去掉每轨一次 DB 查询 | `getTrack` 首字节路径上的一次数据库往返 |
 
+## 三层缓存与「变旧窗口」
+
+改云盘上的文件之后，多久能在 ABS 里看到/听到新内容，取决于三层缓存：
+
+| 层 | 缓存什么 | 默认有效期 | 怎么清 |
+|---|---|---|---|
+| OpenList `cache_expiration` | 目录列表 / 路径→文件 id | 30 分钟 | 后台该存储点「刷新」，或调小该值 |
+| 签名 URL 缓存（`STRM_PERSIST_URL_CACHE`） | 文件 → 直链 | 链接自身有效期（数小时） | `docker exec abs-strm rm -f /metadata/strm-url-cache.json && docker restart abs-strm` |
+| 磁盘音频缓存（`STRM_DISK_CACHE`） | 音频字节 | `STRM_DISK_CACHE_TTL_HOURS`（7 天） | 见下 |
+
+**新增**文件不受磁盘缓存影响（URL 变了 → 缓存键也变），只受 OpenList 目录缓存影响；**替换同名文件**三层都会继续吐旧内容，需要手动清。
+
+按文件名精准清某一集（meta 里记录了源 URL）：
+
+```bash
+# 1) 找出对应的缓存条目（把关键词换成书名/集名）
+docker exec abs-strm sh -c "grep -l '1187 考古队' /metadata/strm-cache/*.json"
+# 2) 删掉同名的 .bin 和 .json（<hash> 换成上一步输出的文件名去掉 .json）
+docker exec abs-strm rm -f /metadata/strm-cache/<hash>.bin /metadata/strm-cache/<hash>.json
+# 3) 想全清就一条
+docker exec abs-strm rm -rf /metadata/strm-cache/*
+```
+
 ## 排错
 
 | 现象 | 看什么 |

@@ -1024,7 +1024,9 @@ function getCacheTarget(remoteRes, remoteUrl) {
     }
   }
   if (!Number.isFinite(size) || size <= 0 || size > DISK_CACHE_MAX_FILE_BYTES) return null
-  return { dir, key: getCacheKey(remoteUrl), size }
+  // The source URL is stored in the meta file so a specific track can be purged
+  // by name (grep the .json files) after the cloud file was replaced.
+  return { dir, key: getCacheKey(remoteUrl), size, url: remoteUrl }
 }
 
 /**
@@ -1047,7 +1049,7 @@ function startCacheWrite(target, dataStream, resolvedUrl) {
   const finalize = () => {
     try {
       fs.renameSync(tmpPath, dataPath)
-      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now() }))
+      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
       evictDiskCache()
     } catch (error) {
       discard()
@@ -1150,7 +1152,7 @@ function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath,
       const stat = fs.statSync(tmpPath)
       if (stat.size !== target.size) return discard()
       fs.renameSync(tmpPath, dataPath)
-      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now() }))
+      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
       evictDiskCache()
       Logger.info(`[STRM-PLAY] Completed disk cache in the background (size=${target.size})`)
     } catch (error) {

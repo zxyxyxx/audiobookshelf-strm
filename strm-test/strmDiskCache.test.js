@@ -112,6 +112,22 @@ test('getCacheTarget 只认完整区间', () => {
   assert.strictEqual(S.getCacheTarget({ status: 200, headers: {} }, 'https://x/a.m4a'), null)
 })
 
+test('缓存 meta 里记录源 URL（便于按文件名精准清缓存）', async () => {
+  const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '0' })
+  const url = 'https://openlist.local/dav/诡秘之主 1187 考古队（下）.m4a'
+  axios.setHandler(async (config) => okFullResponse(config.url, 'ABCD'))
+
+  const res = makeRes()
+  await S.proxyRemoteStream(url, makeReq({ range: 'bytes=0-3' }), res)
+  await wait(120)
+
+  const entry = S.getCachedTrack(url)
+  assert.ok(entry)
+  const meta = JSON.parse(fs.readFileSync(entry.path.replace(/\.bin$/, '.json'), 'utf8'))
+  assert.strictEqual(meta.url, url, 'meta 应记录源 URL')
+  assert.strictEqual(meta.size, 4)
+})
+
 test('TTL 过期后当作未命中并删除文件', async () => {
   const { strmUtils: S, axios } = fresh({ STRM_HEDGE_MS: '0' })
   const url = 'https://openlist.local/dav/ttl.m4a'
