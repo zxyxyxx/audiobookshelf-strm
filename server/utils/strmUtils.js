@@ -906,7 +906,11 @@ const DISK_CACHE_TTL_MS = (Number(process.env.STRM_DISK_CACHE_TTL_HOURS ?? 168) 
 // write rarely reaches 100% on its own. Once at least this share of the file has
 // arrived, the remainder is fetched in the background (one at a time) so seeks
 // and replays are local afterwards. Below it the partial file is discarded.
-const CACHE_COMPLETE_MIN_RATIO = Number(process.env.STRM_DISK_CACHE_MIN_RATIO) || 0.3
+//
+// A whole-file request is a statement of intent ("play this track"), so the bar
+// is low: 30% was too high and left popular tracks permanently uncached because
+// the player aborted the tee after the first megabyte (2026-12-04 16:02 log).
+const CACHE_COMPLETE_MIN_RATIO = Number(process.env.STRM_DISK_CACHE_MIN_RATIO ?? 0.05) || 0
 const cacheCompleteLimiter = createConcurrencyLimiter(1)
 const diskCacheState = { dir: null }
 
@@ -1610,11 +1614,13 @@ async function warmRemoteUrl(remoteUrl, options = {}) {
       }
     }
     if (options.priority) {
-      // User-initiated warm: skip the background queue, but still share the
-      // global walk budget so it cannot race a play resolve.
-      await resolveLimiter(runWarm)
+      // User-initiated warm: skip the background queue.
+      // Deliberately NOT through resolveLimiter: a warm that hangs holds a slot
+      // for its whole timeout, and a play request then queues behind it — that
+      // is the "slow start" regression seen from 2.38.0.14 on.
+      await runWarm()
     } else {
-      await warmLimiter(() => resolveLimiter(runWarm))
+      await warmLimiter(runWarm)
     }
   } catch (error) {
     if (axios.isCancel?.(error) || error?.code === 'ERR_CANCELED') {
@@ -1668,7 +1674,7 @@ module.exports.cancelWarm = cancelWarm
  * so a track request doesn't start a duplicate upstream resolution while
  * a warm is already running. Returns the cached URL if available.
  */
-async function waitForWarm(remoteUrl, timeoutMs = Number(process.env.STRM_WAIT_WARM_MS) || 45000) {
+async function waitForWarm(remoteUrl, timeoutMs = Number(process.env.STRM_WAIT_WARM_MS) || 20000) {
   if (!warmingUrls.has(remoteUrl)) return getCachedRemoteUrl(remoteUrl)
   const start = Date.now()
   while (warmingUrls.has(remoteUrl) && Date.now() - start < timeoutMs) {

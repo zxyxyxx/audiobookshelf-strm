@@ -136,7 +136,7 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_DISK_CACHE` | 开 | `0`=关闭本地磁盘缓存 | 首次播放边转发边落盘，之后**拖动/重播直接从磁盘切**，不再跨境 |
 | `STRM_DISK_CACHE_MB` | `512` | 缓存总上限（MB），LRU 淘汰 | 6MB/轨的话约 85 轨（≈30~40 小时音频），够「当前+下一轨」绰绰有余 |
 | `STRM_DISK_CACHE_TTL_HOURS` | `168` | 缓存保留多少小时（7 天） | 超期自动删除重取；`0`=永不过期（只按容量 LRU） |
-| `STRM_DISK_CACHE_MIN_RATIO` | `0.3` | 客户端读够多少比例后，剩余部分由后台补全 | 播放器缓冲够就断开，不补全的话缓存几乎永远写不完 |
+| `STRM_DISK_CACHE_MIN_RATIO` | `0.05` | 客户端读够多少比例后，剩余部分由后台补全 | 播放器缓冲够就断开，比例设太高（如 0.3）会让热门轨永远缓存不上 |
 | `STRM_DISK_CACHE_MAX_FILE_MB` | `64` | 单文件超过这个大小就不缓存 | 防止单个大文件把缓存挤爆 |
 | `STRM_PARTIAL_CACHE_MIN_KB` | `256` | 落盘未完成时，至少能给出多少 KB 才用半成品服务 | 首播时「边下边播」，避免播放请求和落盘抢同一条链路 |
 | `STRM_RESOLVE_CONCURRENCY` | `2` | 同时进行的**冷解析**上限 | 一次解析 = OpenList 翻一遍云盘目录（15+ 页）；并发太多会触发夸克限流 |
@@ -144,7 +144,7 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_BREAKER_THRESHOLD` | `3` | 连续多少次 5xx 就熔断（`0`=关闭） | 上游持续 500 时（OpenList 挂了 / 夸克限流）快速失败，不再每次白等 36~60 秒 |
 | `STRM_BREAKER_COOLDOWN_MS` | `30000` | 熔断后多久放一个请求探路 | 探路成功即恢复 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
-| `STRM_WAIT_WARM_MS` | `45000` | 播放请求等待「同轨预热」完成的上限 | 冷解析实测 20~25s，比它小会让播放请求白扔预热的进度、再翻一遍目录 |
+| `STRM_WAIT_WARM_MS` | `20000` | 播放请求等待「同轨预热」完成的上限 | 冷解析实测 20~25s；设太大（如 45s）会让起播被卡住的预热拖住 |
 | `STRM_UPSTREAM_PROXY` | 空 | 出口代理 `http://user:pass@host:port` | `direct`=忽略环境里的 `HTTP(S)_PROXY` |
 | `STRM_GIT_SHA` / `STRM_UPSTREAM_TAG` / `STRM_BUILD_TIME` | 构建注入 | 镜像构建时由 CI 自动写入，`/api/status` 的 `strmBuild` 与启动日志会显示 | **不用手动设置**；排障时用它确认镜像是哪个补丁 |
 | `STRM_HTTP_MAX_SOCKETS` | `64` | 到 OpenList/CDN 的 keep-alive 连接上限 | 首播少一次 TCP/TLS 握手 |
