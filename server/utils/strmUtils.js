@@ -1343,14 +1343,19 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     })
   }
 
-  // A speculative warm for this exact URL competes for the same (rate-limited)
-  // upstream connection — OpenList/Quark answer 500 or hang when that happens.
-  // The real request always wins: cancel the warm before touching the cache.
-  if (cancelWarm(remoteUrl)) {
-    Logger.info('[STRM-PLAY] Cancelled an in-flight prewarm competing with playback')
+  // A warm for this exact URL is already walking the cloud directory. A cold
+  // resolve costs 20s+ (2026-12-04 11:16 log: 23.9s before the first byte), so
+  // cancelling the warm and walking again throws away its progress *and* makes
+  // OpenList walk twice. Wait for it instead, and only cancel + resolve directly
+  // when it overruns the budget.
+  let cachedUrl = getCachedRemoteUrl(remoteUrl)
+  if (!cachedUrl && warmingUrls.has(remoteUrl)) {
+    cachedUrl = await waitForWarm(remoteUrl)
+    if (!cachedUrl && cancelWarm(remoteUrl)) {
+      Logger.info('[STRM-PLAY] Prewarm did not finish in time; resolving directly')
+    }
   }
-
-  const cachedUrl = getCachedRemoteUrl(remoteUrl) || (await waitForWarm(remoteUrl))
+  if (!cachedUrl) cachedUrl = getCachedRemoteUrl(remoteUrl)
   const attemptStartedAt = Date.now()
   const maxAttempts = 1 + Math.max(0, STREAM_RETRY_COUNT)
 
@@ -1587,7 +1592,7 @@ module.exports.cancelWarm = cancelWarm
  * so a track request doesn't start a duplicate upstream resolution while
  * a warm is already running. Returns the cached URL if available.
  */
-async function waitForWarm(remoteUrl, timeoutMs = Number(process.env.STRM_WAIT_WARM_MS) || 20000) {
+async function waitForWarm(remoteUrl, timeoutMs = Number(process.env.STRM_WAIT_WARM_MS) || 45000) {
   if (!warmingUrls.has(remoteUrl)) return getCachedRemoteUrl(remoteUrl)
   const start = Date.now()
   while (warmingUrls.has(remoteUrl) && Date.now() - start < timeoutMs) {

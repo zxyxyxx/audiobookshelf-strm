@@ -143,7 +143,7 @@ git push origin strm --force-with-lease && git push origin strm-vX.Y.Z
 | `STRM_BREAKER_THRESHOLD` | `3` | 连续多少次 5xx 就熔断（`0`=关闭） | 上游持续 500 时（OpenList 挂了 / 夸克限流）快速失败，不再每次白等 36~60 秒 |
 | `STRM_BREAKER_COOLDOWN_MS` | `30000` | 熔断后多久放一个请求探路 | 探路成功即恢复 |
 | `STRM_PRELOAD_SESSION_DELAY_MS` | `8000` | 会话启动预热的延迟 | **别调小**：预热和首播请求同时打 OpenList 会 500/超时 |
-| `STRM_WAIT_WARM_MS` | `20000` | 播放请求等待「同轨预热」完成的上限 | 冷解析要 15s 左右，比它小会让播放请求重复解析 |
+| `STRM_WAIT_WARM_MS` | `45000` | 播放请求等待「同轨预热」完成的上限 | 冷解析实测 20~25s，比它小会让播放请求白扔预热的进度、再翻一遍目录 |
 | `STRM_UPSTREAM_PROXY` | 空 | 出口代理 `http://user:pass@host:port` | `direct`=忽略环境里的 `HTTP(S)_PROXY` |
 | `STRM_GIT_SHA` / `STRM_UPSTREAM_TAG` / `STRM_BUILD_TIME` | 构建注入 | 镜像构建时由 CI 自动写入，`/api/status` 的 `strmBuild` 与启动日志会显示 | **不用手动设置**；排障时用它确认镜像是哪个补丁 |
 | `STRM_HTTP_MAX_SOCKETS` | `64` | 到 OpenList/CDN 的 keep-alive 连接上限 | 首播少一次 TCP/TLS 握手 |
