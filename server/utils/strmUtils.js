@@ -4,6 +4,7 @@ const https = require('https')
 const dns = require('dns')
 const crypto = require('crypto')
 const Path = require('path')
+const { pipeline } = require('stream/promises')
 const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const { filePathToPOSIX } = require('./fileUtils')
@@ -122,7 +123,7 @@ const UPSTREAM_PROXY_CONFIG = (() => {
     }
     return config
   } catch (error) {
-    Logger.warn(`[STRM-PLAY] Ignoring invalid STRM_UPSTREAM_PROXY: ${raw}`)
+    Logger.warn('[STRM-PLAY] Ignoring invalid STRM_UPSTREAM_PROXY')
     return {}
   }
 })()
@@ -180,7 +181,7 @@ const resolveLimiter = createConcurrencyLimiter(Math.max(1, Number(process.env.S
  * @returns {(fn: () => Promise<any>) => Promise<any>}
  */
 function createConcurrencyLimiter(limit) {
-  const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1
+  const max = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1
   let active = 0
   /** @type {{fn: Function, resolve: Function, reject: Function}[]} */
   const queue = []
@@ -394,7 +395,8 @@ function scheduleRefresh(remoteUrl) {
  * @param {string} remoteUrl
  */
 async function refreshSignedUrl(remoteUrl) {
-  if (!remoteUrl || warmingUrls.has(remoteUrl)) return
+  if (!URL.canParse(remoteUrl) || warmingUrls.has(remoteUrl) || activeUrlRequests.has(remoteUrl)) return
+  if (isBreakerOpen(Date.now(), new URL(remoteUrl).origin)) return
   warmingUrls.add(remoteUrl)
   let remoteRes = null
   try {
@@ -719,7 +721,20 @@ async function readStrmTarget(strmPath) {
 }
 module.exports.readStrmTarget = readStrmTarget
 
-async function getStrmTargetSize(strmTarget) {
+async function resolveRemoteTarget(filePath) {
+  const target = isStrmPath(filePath) && !isUrl(filePath) ? await readStrmTarget(filePath) : filePath
+  return isUrl(target) ? target : getCloudDirectUrl(target)
+}
+module.exports.resolveRemoteTarget = resolveRemoteTarget
+
+const sizeLimiter = createConcurrencyLimiter(Number(process.env.STRM_SCAN_SIZE_CONCURRENCY) || 4)
+function getStrmTargetSize(target) {
+  const remote = isUrl(target) ? target : getCloudDirectUrl(target)
+  if (remote) return sizeLimiter(() => readTargetSize(remote))
+  return readTargetSize(target)
+}
+
+async function readTargetSize(strmTarget) {
   if (isUrl(strmTarget)) {
     try {
       const response = await axios({
@@ -818,31 +833,43 @@ module.exports.isTransientUpstreamError = isTransientUpstreamError
 // STRM_BREAKER_THRESHOLD=0 disables it.
 const BREAKER_THRESHOLD = process.env.STRM_BREAKER_THRESHOLD === '0' ? 0 : Number(process.env.STRM_BREAKER_THRESHOLD) || 3
 const BREAKER_COOLDOWN_MS = Number(process.env.STRM_BREAKER_COOLDOWN_MS) || 30000
-const breakerState = { failures: 0, openedUntil: 0 }
+// Independent sources must recover independently. Only failing origins need state.
+const breakers = new Map()
 
-function isBreakerOpen(now = Date.now()) {
-  if (!BREAKER_THRESHOLD) return false
-  if (breakerState.openedUntil && now >= breakerState.openedUntil) {
-    // Cooldown elapsed: half-open, let the next request probe upstream.
-    breakerState.openedUntil = 0
-    breakerState.failures = 0
-    return false
-  }
-  return now < breakerState.openedUntil
+function isBreakerOpen(now = Date.now(), origin) {
+  if (!origin) return [...breakers.keys()].some((key) => isBreakerOpen(now, key))
+  const state = breakers.get(origin)
+  return !!state && (state.probing || state.openedUntil > now)
 }
 
-function noteUpstreamFailure(status, now = Date.now()) {
-  if (!BREAKER_THRESHOLD || !status || status < 500) return
-  breakerState.failures++
-  if (breakerState.failures >= BREAKER_THRESHOLD) {
-    breakerState.openedUntil = now + BREAKER_COOLDOWN_MS
-    breakerState.failures = 0
-    Logger.warn(`[STRM-PLAY] Upstream answered 5xx ${BREAKER_THRESHOLD} times in a row; failing fast for ${Math.round(BREAKER_COOLDOWN_MS / 1000)}s`)
-  }
+function acquireUpstream(origin) {
+  if (isBreakerOpen(Date.now(), origin)) return false
+  const state = breakers.get(origin)
+  if (state?.openedUntil) state.probing = true
+  return true
 }
 
-function noteUpstreamSuccess() {
-  breakerState.failures = 0
+function noteUpstreamFailure(status, now = Date.now(), origin = 'default') {
+  if (!BREAKER_THRESHOLD) return
+  const state = breakers.get(origin) || { failures: 0, openedUntil: 0, probing: false }
+  if (state.openedUntil && !state.probing) return
+  if (!status || status < 500) {
+    if (status || !state.probing) {
+      breakers.delete(origin)
+      return
+    }
+  }
+  if (state.probing || ++state.failures >= BREAKER_THRESHOLD) {
+    state.openedUntil = now + BREAKER_COOLDOWN_MS
+    state.probing = false
+    Logger.warn('[STRM-PLAY] Circuit breaker opened for ' + origin)
+  }
+  if (!breakers.has(origin) && breakers.size >= 500) breakers.delete(breakers.keys().next().value)
+  breakers.set(origin, state)
+}
+
+function noteUpstreamSuccess(origin = 'default') {
+  breakers.delete(origin)
 }
 
 module.exports.isBreakerOpen = isBreakerOpen
@@ -979,6 +1006,26 @@ function getCachedTrack(remoteUrl) {
   }
 }
 
+// Open before returning the headers. A concurrent rename or eviction can then
+// neither change the selected bytes nor leave an unhandled read error.
+function sendCachedBytes(path, res, start, end) {
+  let fd
+  try {
+    fd = fs.openSync(path, 'r')
+  } catch (error) {
+    res.removeHeader('Content-Range')
+    res.removeHeader('Content-Length')
+    res.removeHeader('Accept-Ranges')
+    res.removeHeader('Content-Type')
+    return false
+  }
+  const stream = fs.createReadStream(path, { fd, start, end })
+  stream.on('error', (error) => res.destroy(error))
+  res.once('close', () => stream.destroy())
+  stream.pipe(res)
+  return true
+}
+
 /**
  * Serve a cached track honouring Range requests.
  *
@@ -993,8 +1040,7 @@ function serveCachedTrack(req, res, entry, remoteUrl) {
   if (!range) {
     res.status(200)
     res.setHeader('Content-Length', entry.size)
-    fs.createReadStream(entry.path).pipe(res)
-    return true
+    return sendCachedBytes(entry.path, res, 0, entry.size - 1)
   }
 
   const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
@@ -1018,8 +1064,7 @@ function serveCachedTrack(req, res, entry, remoteUrl) {
   res.status(206)
   res.setHeader('Content-Range', `bytes ${start}-${end}/${entry.size}`)
   res.setHeader('Content-Length', end - start + 1)
-  fs.createReadStream(entry.path, { start, end }).pipe(res)
-  return true
+  return sendCachedBytes(entry.path, res, start, end)
 }
 
 /**
@@ -1046,7 +1091,7 @@ function servePartialCache(req, res, state, remoteUrl) {
   if (end === null || end >= state.size) end = state.size - 1
 
   const available = Math.min(state.written, state.size)
-  if (start >= available) return false
+  if (start > end || start >= available) return false
   if (available - start < PARTIAL_CACHE_MIN_BYTES) return false
 
   const serveEnd = Math.min(end, available - 1)
@@ -1056,8 +1101,7 @@ function servePartialCache(req, res, state, remoteUrl) {
   res.status(206)
   res.setHeader('Content-Range', `bytes ${start}-${serveEnd}/${state.size}`)
   res.setHeader('Content-Length', serveEnd - start + 1)
-  fs.createReadStream(state.tmpPath, { start, end: serveEnd }).pipe(res)
-  return true
+  return sendCachedBytes(state.tmpPath, res, start, serveEnd)
 }
 
 /**
@@ -1091,149 +1135,92 @@ function getCacheTarget(remoteRes, remoteUrl) {
  * every byte arrived — a truncated download must never be served later.
  */
 function startCacheWrite(target, dataStream, resolvedUrl) {
+  if (target.url && cacheWrites.has(target.url)) return
   const dataPath = Path.join(target.dir, target.key + '.bin')
-  const metaPath = Path.join(target.dir, target.key + '.json')
   const tmpPath = dataPath + '.part'
-  let written = 0
-  let writeStream
-  let settled = false
-
-  const discard = () => {
-    if (target.url) cacheWrites.delete(target.url)
-    try {
-      fs.unlinkSync(tmpPath)
-    } catch (error) {}
-  }
-  const finalize = () => {
-    if (target.url) cacheWrites.delete(target.url)
-    try {
-      fs.renameSync(tmpPath, dataPath)
-      fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
-      evictDiskCache()
-    } catch (error) {
-      discard()
-    }
-  }
-
+  const metaPath = Path.join(target.dir, target.key + '.json')
+  let writer
   try {
-    fs.ensureDirSync?.(target.dir)
-  } catch (error) {}
-  try {
-    writeStream = fs.createWriteStream(tmpPath)
+    fs.ensureDirSync(target.dir)
+    writer = fs.createWriteStream(tmpPath)
   } catch (error) {
     return
   }
 
-  // Publish the in-flight write so range requests can be served from the bytes
-  // already on disk instead of opening a competing upstream connection.
-  const writeState = { tmpPath, size: target.size, written: 0 }
-  if (target.url) cacheWrites.set(target.url, writeState)
-
-  writeStream.on('error', () => {
-    settled = true
-    discard()
-  })
-  dataStream.on('data', (chunk) => {
-    written += chunk.length
-    writeState.written = written
-  })
-  // The player buffers ahead and then closes the socket, so a full-file request
-  // usually ends in 'aborted' rather than 'end'. Flush what we have and let the
-  // 'finish' handler decide (2026-12-04 00:31 log: 1193 was requested as a whole
-  // file at 00:00 yet was still a cache miss half an hour later).
-  const stopWrite = () => {
-    try {
-      writeStream.end()
-    } catch (error) {}
+  // A foreground seek may preempt the tee, a queued fill or a running fill.
+  // Detach only the disk writer. Another listener may still need the source.
+  const controller = new AbortController()
+  const state = {
+    tmpPath,
+    size: target.size,
+    get written() {
+      return writer.bytesWritten + (state.append?.bytesWritten || 0)
+    },
+    stop() {
+      controller.abort()
+      dataStream.unpipe(writer)
+      writer.end()
+    }
   }
-  // Exposed so a second play request for the same track can stop the tee: two
-  // concurrent downloads of one file make the cloud drive stall both.
-  writeState.stop = stopWrite
-  dataStream.on('aborted', stopWrite)
-  dataStream.on('error', stopWrite)
-  dataStream.pipe(writeStream)
+  if (target.url) cacheWrites.set(target.url, state)
 
-  // Finalise on the write stream's 'finish' (all bytes flushed, handle closed),
-  // not on the source's 'end': on Windows the temp file may still be locked at
-  // 'end', which made renameSync fail and silently skipped caching.
-  writeStream.on('finish', () => {
-    if (settled) return
-    settled = true
-    if (written >= target.size) return finalize()
-    if (!resolvedUrl || written < target.size * CACHE_COMPLETE_MIN_RATIO) return discard()
-    completeCacheInBackground(target, resolvedUrl, written, tmpPath, dataPath, metaPath, writeState)
-  })
-}
-
-/**
- * Finish a cache file whose client went away early: fetch the remaining bytes
- * with a Range request and append them. Without this the cache never completes
- * for any track the player does not stream to the very end, which is all of them.
- *
- * @param {{ dir: string, key: string, size: number }} target
- * @param {string} resolvedUrl
- * @param {number} from byte offset already written
- */
-function completeCacheInBackground(target, resolvedUrl, from, tmpPath, dataPath, metaPath, writeState) {
-  cacheCompleteLimiter(async () => {
-    const discard = () => {
-      if (target.url) cacheWrites.delete(target.url)
-      try {
-        fs.unlinkSync(tmpPath)
-      } catch (error) {}
+  async function fillMissingBytes() {
+    if (controller.signal.aborted || activeUrlRequests.has(target.url)) return
+    const from = writer.bytesWritten
+    const remote = await axios({
+      method: 'get', url: resolvedUrl, responseType: 'stream', signal: controller.signal,
+      maxRedirects: 10, timeout: UPSTREAM_TIMEOUTS.warm,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Cache',
+        'Accept-Encoding': 'identity',
+        Range: 'bytes=' + from + '-' + (target.size - 1)
+      },
+      ...AGENT_CONFIG, ...UPSTREAM_PROXY_CONFIG
+    })
+    const expected = 'bytes ' + from + '-' + (target.size - 1) + '/' + target.size
+    if (controller.signal.aborted || remote.status !== 206 || remote.headers['content-range'] !== expected) {
+      remote.data.destroy()
+      return
     }
+    state.append = fs.createWriteStream(tmpPath, { flags: 'a' })
+    await pipeline(remote.data, state.append, { signal: controller.signal })
+  }
+
+  const finishInput = () => {
+    dataStream.unpipe(writer)
+    writer.end()
+  }
+  dataStream.once('aborted', finishInput)
+  dataStream.once('error', finishInput)
+  dataStream.once('close', finishInput)
+  writer.on('error', () => controller.abort())
+  writer.once('close', async () => {
+    dataStream.off('aborted', finishInput)
+    dataStream.off('error', finishInput)
+    dataStream.off('close', finishInput)
+    let cleanupPath = tmpPath
     try {
-      const remoteRes = await axios({
-        method: 'get',
-        url: resolvedUrl,
-        responseType: 'stream',
-        maxRedirects: 10,
-        timeout: UPSTREAM_TIMEOUTS.warm,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 Audiobookshelf STRM Cache',
-          'Accept-Encoding': 'identity',
-          Range: `bytes=${from}-${target.size - 1}`
-        },
-        validateStatus: (status) => status >= 200 && status < 400,
-        ...AGENT_CONFIG,
-        ...UPSTREAM_PROXY_CONFIG
-      })
-
-      // Only append when the server honoured the offset; a 200 here would
-      // duplicate the head of the file.
-      const contentRange = String(remoteRes.headers['content-range'] || '')
-      const match = /bytes\s+(\d+)-(\d+)\//.exec(contentRange)
-      if (remoteRes.status !== 206 || !match || Number(match[1]) !== from) {
-        try {
-          remoteRes.data.destroy()
-        } catch (error) {}
-        return discard()
+      if (controller.signal.aborted || !writer.writableFinished) return
+      if (writer.bytesWritten < target.size) {
+        if (!resolvedUrl || writer.bytesWritten < target.size * CACHE_COMPLETE_MIN_RATIO) return
+        await cacheCompleteLimiter(fillMissingBytes)
       }
-
-      const appendStream = fs.createWriteStream(tmpPath, { flags: 'a' })
-      if (writeState) {
-        remoteRes.data.on('data', (chunk) => {
-          writeState.written += chunk.length
-        })
-      }
-      remoteRes.data.pipe(appendStream)
-      await new Promise((resolve, reject) => {
-        appendStream.on('finish', resolve)
-        appendStream.on('error', reject)
-        remoteRes.data.on('error', reject)
-      })
-
-      const stat = fs.statSync(tmpPath)
-      if (stat.size !== target.size) return discard()
-      if (target.url) cacheWrites.delete(target.url)
+      if (controller.signal.aborted || fs.statSync(tmpPath).size !== target.size) return
       fs.renameSync(tmpPath, dataPath)
+      cleanupPath = dataPath
       fs.writeFileSync(metaPath, JSON.stringify({ size: target.size, cachedAt: Date.now(), url: target.url || null }))
+      cleanupPath = null
       evictDiskCache()
-      Logger.info(`[STRM-PLAY] Completed disk cache in the background (size=${target.size})`)
     } catch (error) {
-      discard()
+      if (!controller.signal.aborted) Logger.debug('[STRM-PLAY] Cache write skipped: ' + error.message)
+    } finally {
+      if (target.url) cacheWrites.delete(target.url)
+      if (cleanupPath) {
+        try { fs.unlinkSync(cleanupPath) } catch (error) {}
+      }
     }
   })
+  dataStream.pipe(writer)
 }
 
 /**
@@ -1301,7 +1288,8 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
   // Breaker: the upstream has been answering 5xx for a while. Fail fast instead
   // of stacking 3 attempts x 12-20s onto every track request.
-  if (isBreakerOpen()) {
+  const origin = new URL(remoteUrl).origin
+  if (isBreakerOpen(Date.now(), origin)) {
     Logger.debug(`[STRM-PLAY] Circuit breaker open; failing fast for ${describePath(remoteUrl)}`)
     return res.sendStatus(503)
   }
@@ -1311,14 +1299,14 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // the same file must stop competing for the (throttled) upstream connection.
   const concurrentRequests = (activeUrlRequests.get(remoteUrl) || 0) + 1
   activeUrlRequests.set(remoteUrl, concurrentRequests)
-  if (concurrentRequests > 1) {
-    const runningWrite = cacheWrites.get(remoteUrl)
-    if (runningWrite?.stop) {
-      Logger.info(`[STRM-PLAY] Second request for this track; pausing its disk cache write`)
-      runningWrite.stop()
-    }
+  if (inFlightWrite) {
+    Logger.info('[STRM-PLAY] Foreground request; pausing its disk cache write')
+    inFlightWrite.stop()
   }
+  let released = false
   const releaseRequestSlot = () => {
+    if (released) return
+    released = true
     const remaining = (activeUrlRequests.get(remoteUrl) || 1) - 1
     if (remaining <= 0) activeUrlRequests.delete(remoteUrl)
     else activeUrlRequests.set(remoteUrl, remaining)
@@ -1387,7 +1375,7 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   //
   // Used on both paths, with different delays:
   //  - cache hit  (direct CDN)       : STRM_HEDGE_MS, default 2500ms
-  //  - cache miss (OpenList -> CDN)  : STRM_RESOLVE_HEDGE_MS, default 5000ms
+  //  - cache miss (OpenList -> CDN)  : STRM_RESOLVE_HEDGE_MS, disabled by default
   //    Longer, because a legitimate cold resolve can take ~15s and doubling
   //    every resolution would hammer OpenList/Quark.
   const requestWithHedge = (url, options = {}) => {
@@ -1398,55 +1386,42 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     return new Promise((resolve, reject) => {
       let settled = false
       let timer = null
-      let first = null
-      let hedge = null
-
-      const finish = (fn, value) => {
-        if (settled) return
-        settled = true
-        if (timer) clearTimeout(timer)
-        // Cancel whichever connection did not win.
-        for (const attempt of [first, hedge]) {
-          if (!attempt?.cancelSource) continue
-          try {
-            attempt.cancelSource.cancel('hedged: another connection answered first')
-          } catch (error) {}
-        }
-        fn(value)
-      }
+      const pending = new Set()
 
       const start = (fresh) => {
-        const cancelSource = axios.CancelToken && axios.CancelToken.source ? axios.CancelToken.source() : null
-        const promise = requestRemoteStream(url, {
-          fresh,
-          timeoutMs,
-          ...(cancelSource ? { cancelToken: cancelSource.token } : {})
-        })
-        return { promise, cancelSource }
+        const source = axios.CancelToken?.source?.()
+        const attempt = { source }
+        pending.add(attempt)
+        requestRemoteStream(url, { fresh, timeoutMs, cancelToken: source?.token }).then(
+          (response) => {
+            pending.delete(attempt)
+            if (settled) {
+              response.data.destroy()
+              return
+            }
+            settled = true
+            clearTimeout(timer)
+            // Axios cancellation can also end a response after headers arrived.
+            for (const other of pending) other.source?.cancel('hedged: another connection answered first')
+            resolve(response)
+          },
+          (error) => {
+            pending.delete(attempt)
+            if (settled || pending.size) {
+              error.response?.data?.destroy?.()
+              return
+            }
+            settled = true
+            clearTimeout(timer)
+            reject(error)
+          }
+        )
       }
 
-      first = start(options.fresh === true)
-      // A fast failure (403/404/5xx/reset) is a real answer: hand it to the
-      // caller's retry loop instead of waiting for the hedge timer. But if a
-      // hedge is already in flight, let it finish first — otherwise the retry
-      // loop opens a *third* connection while the hedge is still working
-      // (2026-12-02 20:58: hedge at 2500ms + retry at 2546ms + retry at 5s).
-      first.promise.then(
-        (result) => finish(resolve, result),
-        (error) => {
-          if (hedge && !settled) return
-          finish(reject, error)
-        }
-      )
-
+      start(options.fresh === true)
       timer = setTimeout(() => {
-        if (settled) return
-        Logger.warn(`[STRM-PLAY] No response after ${hedgeMs}ms; opening a second connection in parallel`)
-        hedge = start(true)
-        hedge.promise.then(
-          (result) => finish(resolve, result),
-          (error) => finish(reject, error)
-        )
+        Logger.warn('[STRM-PLAY] No response after ' + hedgeMs + 'ms; opening a second connection in parallel')
+        start(true)
       }, hedgeMs)
     })
   }
@@ -1469,11 +1444,14 @@ async function proxyRemoteStream(remoteUrl, req, res) {
 
   let remoteRes = null
   let lastError = null
+  let activeCachedUrl = null
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Re-read the cache every attempt: a failed resolution may still have cached
     // the signed URL, and a rejected signature is dropped before the retry.
-    const activeCachedUrl = getCachedRemoteUrl(remoteUrl)
+    activeCachedUrl = getCachedRemoteUrl(remoteUrl)
+    if (res.destroyed) return
+    if (!acquireUpstream(origin)) return res.sendStatus(503)
     const attemptStartedAtLocal = Date.now()
     try {
       if (activeCachedUrl) {
@@ -1483,14 +1461,16 @@ async function proxyRemoteStream(remoteUrl, req, res) {
       } else {
         // Serialise per URL *and* cap global concurrency: every slot here is a
         // full directory walk on the cloud side.
-        remoteRes = await resolveLimiter(() => runExclusive(remoteUrl, () => resolveRemote({ fresh: attempt > 0 })))
+        remoteRes = await runExclusive(remoteUrl, () => resolveLimiter(() => resolveRemote({ fresh: attempt > 0 })))
       }
-      noteUpstreamSuccess()
+      noteUpstreamSuccess(origin)
       break
     } catch (error) {
       lastError = error
       const status = error.response?.status
-      noteUpstreamFailure(status)
+      error.response?.data?.destroy?.()
+      noteUpstreamFailure(status, Date.now(), origin)
+      if (isBreakerOpen(Date.now(), origin)) break
 
       // A cached signed URL may have been invalidated early: drop it and retry
       // through the original STRM target so playback recovers without rescanning.
@@ -1527,6 +1507,10 @@ async function proxyRemoteStream(remoteUrl, req, res) {
     return res.sendStatus(status)
   }
 
+  if (res.destroyed) {
+    remoteRes.data.destroy()
+    return
+  }
   const resolvedUrl = extractResolvedUrl(remoteRes)
   let sourceHost = 'unknown'
   let resolvedHost = 'unknown'
@@ -1575,9 +1559,9 @@ async function proxyRemoteStream(remoteUrl, req, res) {
   // download of the same file makes the cloud drive stall both (2026-12-04 16:19:
   // the tee and a range request moved zero bytes for 58s).
   const cacheTarget = getCacheTarget(remoteRes, remoteUrl)
-  if (cacheTarget && !(activeUrlRequests.get(remoteUrl) > 1)) {
+  if (cacheTarget && activeUrlRequests.get(remoteUrl) === 1 && !cacheWrites.has(remoteUrl)) {
     Logger.info(`[STRM-PLAY] caching track to disk (size=${cacheTarget.size})`)
-    startCacheWrite(cacheTarget, remoteRes.data, extractResolvedUrl(remoteRes) || activeCachedUrl)
+    startCacheWrite(cacheTarget, remoteRes.data, resolvedUrl || activeCachedUrl || remoteUrl)
   } else if (cacheTarget) {
     Logger.info(`[STRM-PLAY] skipping disk cache for this request (another request for the same track is active)`)
   }
@@ -1607,13 +1591,15 @@ module.exports.proxyRemoteStream = proxyRemoteStream
  * Disable with STRM_PRELOAD_NEXT=0; cap parallelism with STRM_PRELOAD_CONCURRENCY.
  *
  * @param {string} remoteUrl STRM target URL (pre-redirect)
- * @param {{ priority?: boolean }} [options] priority warms (session start / item
+ * @param {{ priority?: boolean, retry?: boolean, trigger?: string }} [options] priority warms (session start / item
  *   open) skip the background limiter so a queued next-track warm cannot delay
  *   the track the user is actually about to play.
  */
 async function warmRemoteUrl(remoteUrl, options = {}) {
-  if (process.env.STRM_PRELOAD_NEXT === '0') return
-  if (!remoteUrl || getCachedRemoteUrl(remoteUrl)) return
+  if (process.env.STRM_PRELOAD_NEXT === '0' && !options.trigger) return
+  if (!URL.canParse(remoteUrl) || getCachedRemoteUrl(remoteUrl) || activeUrlRequests.has(remoteUrl)) return
+  const origin = new URL(remoteUrl).origin
+  if (isBreakerOpen(Date.now(), origin) || getCachedTrack(remoteUrl)) return
   // Dedupe concurrent warms for the same URL (client may request a track twice)
   if (warmingUrls.has(remoteUrl)) return
   warmingUrls.add(remoteUrl)
@@ -1625,6 +1611,8 @@ async function warmRemoteUrl(remoteUrl, options = {}) {
   let remoteRes = null
   try {
     const runWarm = async () => {
+      if (cancelSource && warmInflight.get(remoteUrl) !== cancelSource) return
+      if (isBreakerOpen(Date.now(), origin) || getCachedTrack(remoteUrl) || getCachedRemoteUrl(remoteUrl)) return
       remoteRes = await axios({
         method: 'get',
         url: remoteUrl,
@@ -1660,19 +1648,21 @@ async function warmRemoteUrl(remoteUrl, options = {}) {
       Logger.info('[STRM-PRELOAD] Warm cancelled: a real playback request took over')
     } else {
       Logger.warn(`[STRM-PRELOAD] Warm failed: ${error.message || error}`)
-      if (WARM_RETRY_DELAY_MS > 0 && !warmRetried.has(remoteUrl)) {
+      if (!options.retry && WARM_RETRY_DELAY_MS > 0 && !warmRetried.has(remoteUrl)) {
         warmRetried.add(remoteUrl)
         const timer = setTimeout(() => {
           warmRetried.delete(remoteUrl)
           if (getCachedRemoteUrl(remoteUrl)) return
-          warmRemoteUrl(remoteUrl, { priority: false }).catch(() => {})
+          warmRemoteUrl(remoteUrl, { retry: true, trigger: options.trigger }).catch(() => {})
         }, WARM_RETRY_DELAY_MS)
         if (typeof timer.unref === 'function') timer.unref()
       }
     }
   } finally {
-    warmingUrls.delete(remoteUrl)
-    warmInflight.delete(remoteUrl)
+    if (warmInflight.get(remoteUrl) === cancelSource || !cancelSource) {
+      warmingUrls.delete(remoteUrl)
+      warmInflight.delete(remoteUrl)
+    }
     try {
       remoteRes?.data?.destroy()
     } catch (error) {}

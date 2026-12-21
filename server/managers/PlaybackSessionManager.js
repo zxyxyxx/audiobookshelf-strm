@@ -11,7 +11,7 @@ const uaParserJs = require('../libs/uaParser')
 const requestIp = require('../libs/requestIp')
 
 const { PlayMethod } = require('../utils/constants')
-const { isStrmPath, readStrmTarget, isUrl, warmRemoteUrl } = require('../utils/strmUtils')
+const { isStrmPath, readStrmTarget, resolveRemoteTarget, warmRemoteUrl } = require('../utils/strmUtils')
 
 const PlaybackSession = require('../objects/PlaybackSession')
 const DeviceInfo = require('../objects/DeviceInfo')
@@ -31,7 +31,7 @@ class PlaybackSessionManager {
      * Cleared in removeSession so a user switching books does not leave orphan
      * warm requests hitting the cloud API a minute later.
      *
-     * @type {Map<string, NodeJS.Timeout>}
+     * @type {Map<string, {timer: NodeJS.Timeout, path: string}>}
      */
     this.preloadTimers = new Map()
 
@@ -146,7 +146,7 @@ class PlaybackSessionManager {
 
         // Playback already started while we were waiting: the request has been
         // served, so a warm now can only compete for the upstream connection.
-        if (this.strmServedSessions.has(session.id)) {
+        if (!this.getSession(session.id) || this.strmServedSessions.has(session.id)) {
           Logger.debug('[STRM-PRELOAD] Track already served; skipping session-start warm')
           return
         }
@@ -157,12 +157,12 @@ class PlaybackSessionManager {
           return
         }
 
-        const url = isStrmPath(strmPath) ? await readStrmTarget(strmPath) : strmPath
-        if (isUrl(url)) {
+        const url = await resolveRemoteTarget(strmPath)
+        if (url) {
           Logger.info(`[STRM-PRELOAD] Warming resume track at session start (pos=${Math.round(pos)}s)`)
           // Priority: the user is about to play this track, so it must not wait
           // behind queued background pre-warms.
-          await warmRemoteUrl(url, { priority: true })
+          await warmRemoteUrl(url, { priority: true, trigger: 'session' })
         }
       } catch (error) {
         Logger.warn(`[STRM-PRELOAD] Session-start warm failed: ${error.message || error}`)
@@ -204,7 +204,7 @@ class PlaybackSessionManager {
     ]
 
     const resolvedPathCache = new Map()
-    const batchSize = Number(process.env.STRM_SESSION_RESOLVE_CONCURRENCY) || 8
+    const batchSize = Math.max(1, Math.floor(Number(process.env.STRM_SESSION_RESOLVE_CONCURRENCY) || 8))
     // Resolving every track of a 500-episode podcast before responding delays the
     // first play for no benefit: the client only needs contentUrl, and the server
     // re-resolves the real target on demand in getTrack(). Cap the eager work and
@@ -235,19 +235,20 @@ class PlaybackSessionManager {
 
     const nextTrack = playbackSession.audioTracks.find((t) => Number(t.index ?? 1) === Number(currentTrackIndex) + 1)
     const nextTrackPath = nextTrack?.metadata?.path
-    if (!nextTrackPath) return
+    if (this.preloadTimers.get(playbackSession.id)?.path === nextTrackPath && nextTrackPath) return
 
     // Only one pending preload per session: repeated track requests must not
     // stack timers.
     this.clearPreloadTimer(playbackSession.id)
+    if (!nextTrackPath) return
 
     const preloadDelayMs = Number(process.env.STRM_PRELOAD_DELAY_MS) || 60_000
     const timer = setTimeout(() => {
       this.preloadTimers.delete(playbackSession.id)
       ;(async () => {
         try {
-          const target = isStrmPath(nextTrackPath) ? await readStrmTarget(nextTrackPath) : nextTrackPath
-          if (isUrl(target)) await warmRemoteUrl(target)
+          const target = await resolveRemoteTarget(nextTrackPath)
+          if (target && this.getSession(playbackSession.id)) await warmRemoteUrl(target)
         } catch (error) {
           Logger.warn(`[STRM-PRELOAD] Next-track resolve failed: ${error.message || error}`)
         }
@@ -256,7 +257,7 @@ class PlaybackSessionManager {
     // Do not keep the event loop alive just for a speculative warm.
     if (typeof timer.unref === 'function') timer.unref()
 
-    this.preloadTimers.set(playbackSession.id, timer)
+    this.preloadTimers.set(playbackSession.id, { timer, path: nextTrackPath })
   }
 
   /**
@@ -265,7 +266,7 @@ class PlaybackSessionManager {
    * @param {string} sessionId
    */
   clearPreloadTimer(sessionId) {
-    const timer = this.preloadTimers.get(sessionId)
+    const timer = this.preloadTimers.get(sessionId)?.timer
     if (!timer) return
     clearTimeout(timer)
     this.preloadTimers.delete(sessionId)

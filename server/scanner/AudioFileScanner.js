@@ -8,7 +8,7 @@ const parseSeriesString = require('../utils/parsers/parseSeriesString')
 const htmlSanitizer = require('../utils/htmlSanitizer')
 const LibraryItem = require('../models/LibraryItem')
 const AudioFile = require('../objects/files/AudioFile')
-const { isStrmPath, isUrl, readStrmTarget, getStrmTargetSize, isProbeSkippedPath, isCloudMountPath } = require('../utils/strmUtils')
+const { isStrmPath, isUrl, readStrmTarget, getStrmTargetSize, getCloudDirectUrl, isProbeSkippedPath, isCloudMountPath } = require('../utils/strmUtils')
 
 class AudioFileScanner {
   constructor() {}
@@ -225,7 +225,8 @@ class AudioFileScanner {
       return audioFile
     }
 
-    const probeData = await prober.probe(probePath)
+    const input = isUrl(probePath) ? probePath : getCloudDirectUrl(probePath) || probePath
+    const probeData = await prober.probe(input)
 
     if (probeData.error) {
       Logger.error(`[AudioFileScanner] ${probeData.error} : "${probePath}"`)

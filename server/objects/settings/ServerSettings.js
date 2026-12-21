@@ -451,6 +451,14 @@ class ServerSettings {
     for (const key in payload) {
       if (!PATCHABLE_SETTINGS_KEYS.has(key)) continue
 
+      if (key === 'homeModulesOrder') {
+        const order = normalizeHomeModulesOrder(payload[key])
+        if (order.every((id, index) => id === this.homeModulesOrder[index])) continue
+        this.homeModulesOrder = order
+        hasUpdates = true
+        continue
+      }
+      if (key.startsWith('homeShow') && typeof payload[key] !== 'boolean') continue
       if (this[key] !== payload[key]) {
         if (key === 'logLevel') {
           Logger.setLogLevel(payload[key])

@@ -577,7 +577,9 @@ class LibraryItem extends Model {
 
     Logger.debug(`Loaded ${shelves.length} personalized shelves in ${((Date.now() - fullStart) / 1000).toFixed(2)}s`)
 
-    return shelves
+    const order = global.ServerSettings.homeModulesOrder || []
+    const positions = new Map(order.map((id, index) => [id, index]))
+    return shelves.sort((a, b) => (positions.get(a.id) ?? order.length) - (positions.get(b.id) ?? order.length))
   }
 
   /**

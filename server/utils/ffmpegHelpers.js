@@ -6,7 +6,7 @@ const fs = require('../libs/fsExtra')
 const Path = require('path')
 const Logger = require('../Logger')
 const { filePathToPOSIX, copyToExisting } = require('./fileUtils')
-const { isStrmPath, readStrmTarget } = require('./strmUtils')
+const { isStrmPath, readStrmTarget, getCloudDirectUrl, isUrl } = require('./strmUtils')
 
 function escapeSingleQuotes(path) {
   // A ' within a quoted string is escaped with '\'' in ffmpeg (see https://www.ffmpeg.org/ffmpeg-utils.html#Quoting-and-escaping)
@@ -15,10 +15,9 @@ function escapeSingleQuotes(path) {
 
 async function getTrackInputPath(track) {
   const trackPath = track.metadata.path
-  if (!isStrmPath(trackPath)) {
-    return trackPath
-  }
-  return readStrmTarget(trackPath)
+  if (isUrl(trackPath)) return trackPath
+  const target = isStrmPath(trackPath) ? await readStrmTarget(trackPath) : trackPath
+  return isUrl(target) ? target : getCloudDirectUrl(target) || target
 }
 
 // Returns first track start time

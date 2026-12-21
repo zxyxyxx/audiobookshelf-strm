@@ -8,6 +8,7 @@ const Ffmpeg = require('../libs/fluentFfmpeg')
 
 const { secondsToTimestamp } = require('../utils/index')
 const { writeConcatFile } = require('../utils/ffmpegHelpers')
+const { isCloudMountPath, isUrl } = require('../utils/strmUtils')
 const { AudioMimeType } = require('../utils/constants')
 const hlsPlaylistGenerator = require('../utils/generators/hlsPlaylistGenerator')
 const AudioTrack = require('./files/AudioTrack')
@@ -257,7 +258,7 @@ class Stream extends EventEmitter {
     this.ffmpeg.inputOption('-seek_timestamp 1')
     this.ffmpeg.inputFormat('concat')
     this.ffmpeg.inputOption('-safe 0')
-    if (this.tracks.some((track) => track.metadata.ext?.toLowerCase() === '.strm')) {
+    if (this.tracks.some(({ metadata }) => metadata.ext?.toLowerCase() === '.strm' || isUrl(metadata.path) || isCloudMountPath(metadata.path))) {
       this.ffmpeg.inputOption('-protocol_whitelist file,http,https,tcp,tls,crypto')
     }
 

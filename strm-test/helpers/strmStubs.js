@@ -120,6 +120,7 @@ function loadStrmModules() {
   }
   const fsSync = require('fs')
   const fsExtra = {
+    openSync: fsSync.openSync,
     readFile: fs.readFile,
     stat: fs.stat,
     existsSync: (target) => fsSync.existsSync(target),

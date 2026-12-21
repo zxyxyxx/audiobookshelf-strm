@@ -12,7 +12,7 @@ const { reqSupportsWebp, clampPositiveInt, isUUID } = require('../utils/index')
 const globals = require('../utils/globals')
 const { ScanResult, AudioMimeType } = require('../utils/constants')
 const { getAudioMimeTypeFromExtname, encodeUriPath } = require('../utils/fileUtils')
-const { describePath, describeRange, isStrmPath, isUrl, readStrmTarget, getCloudDirectUrl, warmRemoteUrl, pickResumeFileIndex } = require('../utils/strmUtils')
+const { describePath, describeRange, resolveRemoteTarget, warmRemoteUrl, pickResumeFileIndex } = require('../utils/strmUtils')
 const { serveStrmStream } = require('../utils/strmStream')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const AudioFileScanner = require('../scanner/AudioFileScanner')
@@ -97,13 +97,12 @@ function warmFirstTrackOnOpen(libraryItem, progress = null) {
 
   ;(async () => {
     try {
-      const target = isStrmPath(filePath) ? await readStrmTarget(filePath) : filePath
-      const remoteUrl = isUrl(target) ? target : getCloudDirectUrl(target)
+      const remoteUrl = await resolveRemoteTarget(filePath)
       if (!remoteUrl) return
       // INFO: this is the one line that tells you whether the warm targeted the
       // track the player later asked for.
       Logger.info(`[STRM-PRELOAD] Warming resume track on item open (pos=${Math.round(position)}s) source=${describePath(filePath)}`)
-      await warmRemoteUrl(remoteUrl, { priority: true })
+      await warmRemoteUrl(remoteUrl, { priority: true, trigger: 'detail' })
     } catch (error) {
       Logger.debug(`[STRM-PRELOAD] Item-open warm skipped: ${error.message || error}`)
     }

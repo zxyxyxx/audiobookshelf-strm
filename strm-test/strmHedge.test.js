@@ -28,9 +28,11 @@ test('对冲：第一条不回音，2.5s 后开第二条，第二条成功', asy
   const signed = `https://cdn.example.com/hedge.m4b?Expires=${Math.floor(Date.now() / 1000) + 3600}`
   S.cacheRemoteUrl(url, signed)
 
+  const cancelled = []
   let calls = 0
   axios.setHandler(async (config) => {
-    calls++
+    const id = ++calls
+    config.cancelToken.promise.catch(() => cancelled.push(id))
     if (calls === 1) return new Promise(() => {}) // 第一条永远不回音（黑洞）
     return okResponse(config.url)
   })
@@ -42,6 +44,7 @@ test('对冲：第一条不回音，2.5s 后开第二条，第二条成功', asy
 
   assert.strictEqual(res.statusCode, 206)
   assert.strictEqual(calls, 2, '应发出两条请求')
+  assert.deepStrictEqual(cancelled, [1], '第二条流仍在播放，只应取消第一条')
   assert.ok(elapsed < 2000, `应在对冲延迟后很快返回，实际 ${elapsed}ms`)
 })
 
