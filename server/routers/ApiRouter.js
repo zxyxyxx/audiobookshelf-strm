@@ -188,7 +188,7 @@ class ApiRouter {
     this.router.post('/me/item/:id/bookmark', MeController.createBookmark.bind(this))
     this.router.patch('/me/item/:id/bookmark', MeController.updateBookmark.bind(this))
     this.router.delete('/me/item/:id/bookmark/:time', MeController.removeBookmark.bind(this))
-    this.router.patch('/me/password', this.auth.authRateLimiter, MeController.updatePassword.bind(this))
+    this.router.patch('/me/password', this.auth.passwordChangeRateLimiter, MeController.updatePassword.bind(this))
     this.router.get('/me/items-in-progress', MeController.getAllLibraryItemsInProgress.bind(this))
     this.router.get('/me/series/:id/remove-from-continue-listening', MeController.removeSeriesFromContinueListening.bind(this))
     this.router.get('/me/series/:id/readd-to-continue-listening', MeController.readdSeriesFromContinueListening.bind(this))
@@ -250,6 +250,10 @@ class ApiRouter {
     this.router.post('/podcasts/feed', PodcastController.getPodcastFeed.bind(this))
     this.router.post('/podcasts/opml/parse', PodcastController.getFeedsFromOPMLText.bind(this))
     this.router.post('/podcasts/opml/create', PodcastController.bulkCreatePodcastsFromOpmlFeedUrls.bind(this))
+    this.router.post('/podcasts/episodes/batch/get', PodcastController.batchGetEpisodes.bind(this))
+    this.router.post('/podcasts/episodes/batch/update', PodcastController.batchUpdateEpisodes.bind(this))
+    this.router.post('/podcasts/episodes/batch/delete', PodcastController.batchDeleteEpisodes.bind(this))
+    this.router.post('/podcasts/episodes/batch/download', PodcastController.batchDownloadEpisodes.bind(this))
     this.router.get('/podcasts/:id/checknew', PodcastController.middleware.bind(this), PodcastController.checkNewEpisodes.bind(this))
     this.router.get('/podcasts/:id/downloads', PodcastController.middleware.bind(this), PodcastController.getEpisodeDownloads.bind(this))
     this.router.get('/podcasts/:id/clear-queue', PodcastController.middleware.bind(this), PodcastController.clearEpisodeDownloadQueue.bind(this))
@@ -401,10 +405,14 @@ class ApiRouter {
 
     await Database.libraryItemModel.removeById(libraryItemId)
 
-    SocketAuthority.emitter('item_removed', {
-      id: libraryItemId,
+    SocketAuthority.libraryEmitter(
+      'item_removed',
+      {
+        id: libraryItemId,
+        libraryId
+      },
       libraryId
-    })
+    )
   }
 
   /**
@@ -451,7 +459,7 @@ class ApiRouter {
 
         // Remove series from library filter data
         Database.removeSeriesFromFilterData(libraryId, id)
-        SocketAuthority.emitter('series_removed', { id: id, libraryId: libraryId })
+        SocketAuthority.libraryEmitter('series_removed', { id: id, libraryId: libraryId }, libraryId)
       })
       // Close rss feeds - remove from db and emit socket event
       if (seriesToRemove.length) {
@@ -514,7 +522,7 @@ class ApiRouter {
       bookAuthorsToRemove.forEach(({ id, name, libraryId }) => {
         Database.removeAuthorFromFilterData(libraryId, id)
         // TODO: Clients were expecting full author in payload but its unnecessary
-        SocketAuthority.emitter('author_removed', { id, libraryId })
+        SocketAuthority.libraryEmitter('author_removed', { id, libraryId }, libraryId)
         Logger.info(`[ApiRouter] Removed author "${name}" with no books`)
       })
     } catch (error) {
