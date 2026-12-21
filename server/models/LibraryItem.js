@@ -362,7 +362,11 @@ class LibraryItem extends Model {
 
     const shelves = []
 
-    const timed = async (loader) => {
+    const settings = global.ServerSettings
+    const timed = async (enabled, loader) => {
+      if (enabled === false) {
+        return { payload: { count: 0, items: [], libraryItems: [], series: [], authors: [] }, elapsedSeconds: 0 }
+      }
       const start = Date.now()
       const payload = await loader()
       return {
@@ -372,8 +376,10 @@ class LibraryItem extends Model {
     }
 
     // "Continue Listening" shelf
-    const itemsInProgressPayload = await libraryFilters.getMediaItemsInProgress(library, user, include, limit, false)
-    if (global.ServerSettings.homeShowContinueItems && itemsInProgressPayload.items.length) {
+    const itemsInProgressPayload = settings.homeShowContinueItems === false
+      ? { items: [], count: 0 }
+      : await libraryFilters.getMediaItemsInProgress(library, user, include, limit, false)
+    if (itemsInProgressPayload.items.length) {
       const ebookOnlyItemsInProgress = itemsInProgressPayload.items.filter((li) => li.media.ebookFormat && !li.media.numTracks)
       const audioItemsInProgress = itemsInProgressPayload.items.filter((li) => li.media.numTracks || li.mediaType === 'podcast')
 
@@ -404,17 +410,17 @@ class LibraryItem extends Model {
 
     if (library.isBook) {
       const [continueSeriesResult, mostRecentResult, seriesMostRecentResult, discoverResult, mediaFinishedResult, newestAuthorsResult] = await Promise.all([
-        timed(() => libraryFilters.getLibraryItemsContinueSeries(library, user, include, limit)),
-        timed(() => libraryFilters.getLibraryItemsMostRecentlyAdded(library, user, include, limit)),
-        timed(() => libraryFilters.getSeriesMostRecentlyAdded(library, user, include, 5)),
-        timed(() => libraryFilters.getLibraryItemsToDiscover(library, user, include, limit)),
-        timed(() => libraryFilters.getMediaFinished(library, user, include, limit)),
-        timed(() => libraryFilters.getNewestAuthors(library, user, limit))
+        timed(settings.homeShowContinueSeries, () => libraryFilters.getLibraryItemsContinueSeries(library, user, include, limit)),
+        timed(settings.homeShowRecentlyAdded, () => libraryFilters.getLibraryItemsMostRecentlyAdded(library, user, include, limit)),
+        timed(settings.homeShowRecentSeries, () => libraryFilters.getSeriesMostRecentlyAdded(library, user, include, 5)),
+        timed(settings.homeShowDiscover, () => libraryFilters.getLibraryItemsToDiscover(library, user, include, limit)),
+        timed(settings.homeShowListenAgain, () => libraryFilters.getMediaFinished(library, user, include, limit)),
+        timed(settings.homeShowNewestAuthors, () => libraryFilters.getNewestAuthors(library, user, limit))
       ])
 
       const continueSeriesPayload = continueSeriesResult.payload
       // "Continue Series" shelf
-      if (global.ServerSettings.homeShowContinueSeries && continueSeriesPayload.libraryItems.length) {
+      if (continueSeriesPayload.libraryItems.length) {
         shelves.push({
           id: 'continue-series',
           label: 'Continue Series',
@@ -428,7 +434,7 @@ class LibraryItem extends Model {
 
       const mostRecentPayload = mostRecentResult.payload
       // "Recently Added" shelf
-      if (global.ServerSettings.homeShowRecentlyAdded && mostRecentPayload.libraryItems.length) {
+      if (mostRecentPayload.libraryItems.length) {
         shelves.push({
           id: 'recently-added',
           label: 'Recently Added',
@@ -442,7 +448,7 @@ class LibraryItem extends Model {
 
       const seriesMostRecentPayload = seriesMostRecentResult.payload
       // "Recent Series" shelf
-      if (global.ServerSettings.homeShowRecentSeries && seriesMostRecentPayload.series.length) {
+      if (seriesMostRecentPayload.series.length) {
         shelves.push({
           id: 'recent-series',
           label: 'Recent Series',
@@ -456,7 +462,7 @@ class LibraryItem extends Model {
 
       const discoverLibraryItemsPayload = discoverResult.payload
       // "Discover" shelf
-      if (global.ServerSettings.homeShowDiscover && discoverLibraryItemsPayload.libraryItems.length) {
+      if (discoverLibraryItemsPayload.libraryItems.length) {
         shelves.push({
           id: 'discover',
           label: 'Discover',
@@ -470,7 +476,7 @@ class LibraryItem extends Model {
 
       const mediaFinishedPayload = mediaFinishedResult.payload
       // "Listen Again" shelf
-      if (global.ServerSettings.homeShowListenAgain && mediaFinishedPayload.items.length) {
+      if (mediaFinishedPayload.items.length) {
         const ebookOnlyItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.ebookFormat && !li.media.numTracks)
         const audioItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.numTracks || li.mediaType === 'podcast')
 
@@ -501,7 +507,7 @@ class LibraryItem extends Model {
 
       const newestAuthorsPayload = newestAuthorsResult.payload
       // "Newest Authors" shelf
-      if (global.ServerSettings.homeShowNewestAuthors && newestAuthorsPayload.authors.length) {
+      if (newestAuthorsPayload.authors.length) {
         shelves.push({
           id: 'newest-authors',
           label: 'Newest Authors',
@@ -513,11 +519,15 @@ class LibraryItem extends Model {
       }
       Logger.debug(`Loaded ${newestAuthorsPayload.authors.length} of ${newestAuthorsPayload.count} authors for "Newest Authors" in ${newestAuthorsResult.elapsedSeconds}s`)
     } else if (library.isPodcast) {
-      const [newestEpisodesResult, mostRecentResult, mediaFinishedResult] = await Promise.all([timed(() => libraryFilters.getNewestPodcastEpisodes(library, user, limit)), timed(() => libraryFilters.getLibraryItemsMostRecentlyAdded(library, user, include, limit)), timed(() => libraryFilters.getMediaFinished(library, user, include, limit))])
+      const [newestEpisodesResult, mostRecentResult, mediaFinishedResult] = await Promise.all([
+        timed(settings.homeShowNewestEpisodes, () => libraryFilters.getNewestPodcastEpisodes(library, user, limit)),
+        timed(settings.homeShowRecentlyAdded, () => libraryFilters.getLibraryItemsMostRecentlyAdded(library, user, include, limit)),
+        timed(settings.homeShowListenAgain, () => libraryFilters.getMediaFinished(library, user, include, limit))
+      ])
 
       const newestEpisodesPayload = newestEpisodesResult.payload
       // "Newest Episodes" shelf
-      if (global.ServerSettings.homeShowNewestEpisodes && newestEpisodesPayload.libraryItems.length) {
+      if (newestEpisodesPayload.libraryItems.length) {
         shelves.push({
           id: 'newest-episodes',
           label: 'Newest Episodes',
@@ -531,7 +541,7 @@ class LibraryItem extends Model {
 
       const mostRecentPayload = mostRecentResult.payload
       // "Recently Added" shelf
-      if (global.ServerSettings.homeShowRecentlyAdded && mostRecentPayload.libraryItems.length) {
+      if (mostRecentPayload.libraryItems.length) {
         shelves.push({
           id: 'recently-added',
           label: 'Recently Added',
@@ -545,7 +555,7 @@ class LibraryItem extends Model {
 
       const mediaFinishedPayload = mediaFinishedResult.payload
       // "Listen Again" shelf
-      if (global.ServerSettings.homeShowListenAgain && mediaFinishedPayload.items.length) {
+      if (mediaFinishedPayload.items.length) {
         const ebookOnlyItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.ebookFormat && !li.media.numTracks)
         const audioItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.numTracks || li.mediaType === 'podcast')
 
@@ -577,7 +587,7 @@ class LibraryItem extends Model {
 
     Logger.debug(`Loaded ${shelves.length} personalized shelves in ${((Date.now() - fullStart) / 1000).toFixed(2)}s`)
 
-    const order = global.ServerSettings.homeModulesOrder || []
+    const order = settings.homeModulesOrder || []
     const positions = new Map(order.map((id, index) => [id, index]))
     return shelves.sort((a, b) => (positions.get(a.id) ?? order.length) - (positions.get(b.id) ?? order.length))
   }

@@ -195,7 +195,7 @@ index 6de6e13..4b21b58 100644
            </div>
          </div>
 diff --git a/src/app/(main)/account/page.tsx b/src/app/(main)/account/page.tsx
-index dc9f0ac..64d3e8a 100644
+index dc9f0ac..8c5cc6b 100644
 --- a/src/app/(main)/account/page.tsx
 +++ b/src/app/(main)/account/page.tsx
 @@ -9,6 +9,7 @@ import { cookies } from 'next/headers'
@@ -206,11 +206,13 @@ index dc9f0ac..64d3e8a 100644
  import ThemeSelector from './ThemeSelector'
  import UserLanguageSelector from './UserLanguageSelector'
  
-@@ -47,6 +48,7 @@ export default async function AccountPage() {
+@@ -47,6 +48,9 @@ export default async function AccountPage() {
          <div className="w-full">
            <ThemeSelector value={currentTheme} label={t('LabelTheme')} />
          </div>
-+        <LogoSelector />
++          <div className="w-full">
++            <LogoSelector />
++          </div>
          <div className="bg-border h-px w-full" />
          <AccountEReaderDevices />
          <AuthSessionsTable />
@@ -513,20 +515,64 @@ index 5043f36..6cd0dd7 100644
      const request = ++playRequestRef.current
  
 diff --git a/src/lib/player/LocalAudioPlayer.ts b/src/lib/player/LocalAudioPlayer.ts
-index 2a2de24..76338e6 100644
+index 2a2de24..677a147 100644
 --- a/src/lib/player/LocalAudioPlayer.ts
 +++ b/src/lib/player/LocalAudioPlayer.ts
-@@ -187,6 +187,10 @@ export class LocalAudioPlayer {
+@@ -31,6 +31,9 @@ type EventListeners = {
+ const TRACK_END_SNAP_SECONDS = 1
+ 
+ function findTrackIndexAtTime(tracks: AudioTrack[], time: number): number {
++  // Scans without chapter data may give every STRM track the same offset.
++  // Starting at zero must play the first track, even when it has no duration.
++  if (tracks[0]?.duration === 0 && (time === 0 || tracks.every((track) => !track.duration))) return 0
+   const index = tracks.findIndex((track) => track.containsTime(time))
+   if (index < 0) {
+     if (tracks.length === 0) return index
+@@ -187,6 +190,10 @@ export class LocalAudioPlayer {
  
      // currentTime assignment is async, so getCurrentTime() must keep reporting trackStartTime
      // until 'seeked' confirms it landed.
 +    const duration = this.player.duration
-+    if (!this.isHlsTranscode && Number.isFinite(duration) && duration > 0 && this.trackStartTime > duration) {
++    if (this.currentTrack?.mimeType === 'application/x-audiobookshelf-strm' && Number.isFinite(duration) && duration > 0 && this.trackStartTime > duration) {
 +      this.trackStartTime = 0
 +    }
      const needsSeek = !this.isHlsTranscode && this.player.currentTime !== this.trackStartTime
      if (needsSeek) {
        this.player.currentTime = this.trackStartTime
+@@ -423,7 +430,11 @@ export class LocalAudioPlayer {
+   getDuration(): number {
+     if (!this.audioTracks.length) return 0
+     const lastTrack = this.audioTracks[this.audioTracks.length - 1]
+-    return lastTrack.startOffset + lastTrack.duration
++    const total = lastTrack.startOffset + lastTrack.duration
++    if (!total && !this.isHlsTranscode && this.player && Number.isFinite(this.player.duration)) {
++      return this.player.duration
++    }
++    return total
+   }
+ 
+   setPlaybackRate(rate: number): void {
+@@ -460,7 +471,9 @@ export class LocalAudioPlayer {
+       const currentTrack = this.currentTrack
+       if (!currentTrack) return
+ 
+-      const trackIndex = findTrackIndexAtTime(this.audioTracks, boundedTime)
++      // With unknown offsets only a seek within the loaded file is reliable.
++      const last = this.audioTracks[this.audioTracks.length - 1]
++      const trackIndex = last.startOffset + last.duration > 0 ? findTrackIndexAtTime(this.audioTracks, boundedTime) : this.currentTrackIndex
+       if (trackIndex >= 0 && trackIndex !== this.currentTrackIndex) {
+         // Need to change track
+         const nextTrack = this.audioTracks[trackIndex]
+@@ -472,7 +485,8 @@ export class LocalAudioPlayer {
+         this.loadCurrentTrack()
+       } else {
+         // Seek within current track
+-        const offsetTime = Math.max(0, Math.min(boundedTime - currentTrack.startOffset, currentTrack.duration))
++        const trackDuration = currentTrack.duration || this.player.duration || 0
++        const offsetTime = Math.max(0, Math.min(boundedTime - currentTrack.startOffset, trackDuration))
+         if (this.isTrackLoading) {
+           // Retarget the pending load to this newer position.
+           this.startTime = currentTrack.startOffset + offsetTime
 diff --git a/src/lib/strm.ts b/src/lib/strm.ts
 new file mode 100644
 index 0000000..b0251a9
