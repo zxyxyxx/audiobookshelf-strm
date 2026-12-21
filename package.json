@@ -11,6 +11,7 @@
     "clean": "node -e \"require('fs').rmSync('dist-server', { recursive: true, force: true })\"",
     "start": "node dist-server/index.js",
     "start-dev": "node dist-server/index.js --prod-with-dev-env",
+    "build:client:strm": "node scripts/build-strm-client.js",
     "fetch-client": "node scripts/fetch-client-react-runtime.js --out client-react",
     "prod": "npm ci && npm run build:server && npm run start",
     "build-win": "node scripts/fetch-client-react-runtime.js --out dist/win/client-react && npm run build:server && pkg --config package.json -t node24-win-x64 -o ./dist/win/audiobookshelf -C GZip dist-server/index.js",

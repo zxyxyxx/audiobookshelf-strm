@@ -1,0 +1,602 @@
+diff --git a/public/brand/logo-bamboo.svg b/public/brand/logo-bamboo.svg
+new file mode 100644
+index 0000000..c536129
+--- /dev/null
++++ b/public/brand/logo-bamboo.svg
+@@ -0,0 +1,15 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <defs>
++    <linearGradient id="g" x1="20" y1="18" x2="108" y2="112" gradientUnits="userSpaceOnUse">
++      <stop stop-color="#8ee6c8"/>
++      <stop offset="1" stop-color="#9fd5ff"/>
++    </linearGradient>
++  </defs>
++  <rect width="128" height="128" rx="26" fill="#0f1715"/>
++  <path d="M31 91V42c0-7 6-13 13-13h40c7 0 13 6 13 13v49" fill="none" stroke="url(#g)" stroke-width="8"/>
++  <rect x="39" y="38" width="12" height="50" rx="4" fill="#f8fafc"/>
++  <rect x="58" y="31" width="12" height="57" rx="4" fill="#8ee6c8"/>
++  <rect x="77" y="45" width="12" height="43" rx="4" fill="#f8fafc"/>
++  <path d="M32 96h64" stroke="#ffe08a" stroke-width="8" stroke-linecap="round"/>
++  <path d="M50 55h40" stroke="#0f1715" stroke-width="5" stroke-linecap="round"/>
++</svg>
+diff --git a/public/brand/logo-cinder.svg b/public/brand/logo-cinder.svg
+new file mode 100644
+index 0000000..b0c14eb
+--- /dev/null
++++ b/public/brand/logo-cinder.svg
+@@ -0,0 +1,13 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <defs>
++    <linearGradient id="g" x1="24" y1="16" x2="104" y2="112" gradientUnits="userSpaceOnUse">
++      <stop stop-color="#ffb86b"/>
++      <stop offset="1" stop-color="#ff6f53"/>
++    </linearGradient>
++  </defs>
++  <rect width="128" height="128" rx="30" fill="#160d0b"/>
++  <path d="M64 18c18 18 31 34 31 54 0 20-14 36-31 36S33 92 33 72c0-20 13-36 31-54z" fill="url(#g)"/>
++  <path d="M48 55h10v38H48zm16-9h10v47H64zm16 18h10v29H80z" fill="#fff7ed"/>
++  <path d="M38 98h52" stroke="#fff7ed" stroke-width="7" stroke-linecap="round"/>
++  <path d="M36 68a28 28 0 0 1 56 0" fill="none" stroke="#160d0b" stroke-width="7" stroke-linecap="round"/>
++</svg>
+diff --git a/public/brand/logo-classic.svg b/public/brand/logo-classic.svg
+new file mode 100644
+index 0000000..13e3a9b
+--- /dev/null
++++ b/public/brand/logo-classic.svg
+@@ -0,0 +1,11 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <circle cx="64" cy="64" r="62" fill="#fff"/>
++  <circle cx="64" cy="64" r="58" fill="#a87534"/>
++  <path fill="#fff" d="M32 60a32 32 0 0 1 64 0v7h-8v-7a24 24 0 0 0-48 0v7h-8z"/>
++  <rect x="30" y="58" width="12" height="34" rx="6" fill="#fff"/>
++  <rect x="86" y="58" width="12" height="34" rx="6" fill="#fff"/>
++  <rect x="47" y="42" width="12" height="54" rx="5" fill="#fff"/>
++  <rect x="61" y="42" width="12" height="54" rx="5" fill="#fff"/>
++  <rect x="75" y="42" width="12" height="54" rx="5" fill="#fff"/>
++  <rect x="34" y="100" width="60" height="8" rx="4" fill="#fff"/>
++</svg>
+diff --git a/public/brand/logo-orbit.svg b/public/brand/logo-orbit.svg
+new file mode 100644
+index 0000000..eef746d
+--- /dev/null
++++ b/public/brand/logo-orbit.svg
+@@ -0,0 +1,13 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <defs>
++    <linearGradient id="g" x1="18" y1="12" x2="108" y2="116" gradientUnits="userSpaceOnUse">
++      <stop stop-color="#28d6b5"/>
++      <stop offset="1" stop-color="#1c8dd8"/>
++    </linearGradient>
++  </defs>
++  <rect width="128" height="128" rx="30" fill="#0d1118"/>
++  <circle cx="64" cy="64" r="42" fill="none" stroke="url(#g)" stroke-width="8"/>
++  <path d="M34 70c18-30 42-42 70-38-18 30-42 42-70 38z" fill="none" stroke="#f5b84b" stroke-width="6" stroke-linecap="round"/>
++  <path d="M44 46h11v40H44zm20-8h11v48H64zm20 16h11v32H84z" fill="#f8fafc"/>
++  <path d="M43 93h42" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
++</svg>
+diff --git a/public/brand/logo-paper.svg b/public/brand/logo-paper.svg
+new file mode 100644
+index 0000000..b23d38d
+--- /dev/null
++++ b/public/brand/logo-paper.svg
+@@ -0,0 +1,10 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <rect width="128" height="128" rx="28" fill="#f8fbff"/>
++  <path d="M35 25h46l14 14v66H35z" fill="#e7eef7" stroke="#2f7dd1" stroke-width="6" stroke-linejoin="round"/>
++  <path d="M81 25v17h17" fill="none" stroke="#2f7dd1" stroke-width="6" stroke-linejoin="round"/>
++  <rect x="45" y="46" width="10" height="41" rx="3" fill="#2f7dd1"/>
++  <rect x="61" y="39" width="10" height="48" rx="3" fill="#2e9d71"/>
++  <rect x="77" y="55" width="10" height="32" rx="3" fill="#c8871a"/>
++  <path d="M42 94h49" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>
++  <path d="M41 64a25 25 0 0 1 50 0" fill="none" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>
++</svg>
+diff --git a/public/brand/logo-pulse.svg b/public/brand/logo-pulse.svg
+new file mode 100644
+index 0000000..bd23a90
+--- /dev/null
++++ b/public/brand/logo-pulse.svg
+@@ -0,0 +1,15 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
++  <defs>
++    <linearGradient id="g" x1="22" y1="16" x2="102" y2="112" gradientUnits="userSpaceOnUse">
++      <stop stop-color="#9aa7ff"/>
++      <stop offset="1" stop-color="#6f7cff"/>
++    </linearGradient>
++  </defs>
++  <rect width="128" height="128" rx="28" fill="#07090d"/>
++  <path d="M28 79c10-28 62-28 72 0" fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round"/>
++  <path d="M35 60a29 29 0 0 1 58 0" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
++  <rect x="25" y="58" width="14" height="32" rx="7" fill="#9aa7ff"/>
++  <rect x="89" y="58" width="14" height="32" rx="7" fill="#9aa7ff"/>
++  <path d="M50 36h11v56H50zm17 10h11v46H67z" fill="#f8fafc"/>
++  <path d="M44 98h40" stroke="#d8b4fe" stroke-width="7" stroke-linecap="round"/>
++</svg>
+diff --git a/src/app/(blank)/layout.tsx b/src/app/(blank)/layout.tsx
+index f263770..d408635 100644
+--- a/src/app/(blank)/layout.tsx
++++ b/src/app/(blank)/layout.tsx
+@@ -1,7 +1,6 @@
+-import { withBasePath } from '@/lib/basePath'
++import StrmLogo from '@/components/StrmLogo'
+ import { staticPageMetadata } from '@/lib/pageMetadata'
+ import type { Metadata } from 'next'
+-import Image from 'next/image'
+ import '../../assets/globals.css'
+ 
+ export async function generateMetadata(): Promise<Metadata> {
+@@ -16,7 +15,7 @@ export default function BlankLayout({
+   return (
+     <div className="page-bg-gradient bleed-mx safe-px h-full">
+       <div className="safe-px-2 md:safe-px-6 absolute inset-s-0 top-0 flex h-16 w-full items-center justify-start">
+-        <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} className="me-2 h-8 w-8 min-w-8 sm:me-4 sm:h-10 sm:w-10 sm:min-w-10" />
++        <StrmLogo className="me-2 h-8 w-8 min-w-8 sm:me-4 sm:h-10 sm:w-10 sm:min-w-10" />
+         <p className="hidden text-xl lg:block">audiobookshelf</p>
+       </div>
+       <div className="h-dvh w-full overflow-x-hidden overflow-y-auto py-16">{children}</div>
+diff --git a/src/app/(main)/AppBar.tsx b/src/app/(main)/AppBar.tsx
+index 55c44e2..8ea5228 100644
+--- a/src/app/(main)/AppBar.tsx
++++ b/src/app/(main)/AppBar.tsx
+@@ -1,5 +1,6 @@
+ 'use client'
+ 
++import StrmLogo from '@/components/StrmLogo'
+ import ButtonBase from '@/components/ui/ButtonBase'
+ import IconBtn from '@/components/ui/IconBtn'
+ import Tooltip from '@/components/ui/Tooltip'
+@@ -10,11 +11,9 @@ import { useLibraries } from '@/contexts/LibrariesContext'
+ import { useUser } from '@/contexts/UserContext'
+ import { useMediaQuery } from '@/hooks/useMediaQuery'
+ import { useTypeSafeTranslations } from '@/hooks/useTypeSafeTranslations'
+-import { withBasePath } from '@/lib/basePath'
+ import { resolveEffectiveLibrary } from '@/lib/libraries'
+ import { mergeClasses } from '@/lib/merge-classes'
+ import { Library } from '@/types/api'
+-import Image from 'next/image'
+ import { usePathname } from 'next/navigation'
+ import { useCallback, useEffect, useMemo, useState } from 'react'
+ import AppBarSelectionOverlay from './AppBarSelectionOverlay'
+@@ -78,7 +77,7 @@ export default function AppBar({ libraries, currentLibraryId }: AppBarProps) {
+ 
+   const logoContent = (
+     <>
+-      <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} priority className="h-8 w-8 min-w-8 sm:h-10 sm:w-10 sm:min-w-10" />
++      <StrmLogo priority className="h-8 w-8 min-w-8 sm:h-10 sm:w-10 sm:min-w-10" />
+       <span className="hidden text-xl hover:underline lg:block">audiobookshelf</span>
+     </>
+   )
+diff --git a/src/app/(main)/SideRailMobileDrawer.tsx b/src/app/(main)/SideRailMobileDrawer.tsx
+index 6de6e13..4b21b58 100644
+--- a/src/app/(main)/SideRailMobileDrawer.tsx
++++ b/src/app/(main)/SideRailMobileDrawer.tsx
+@@ -1,14 +1,13 @@
+ 'use client'
+ 
++import StrmLogo from '@/components/StrmLogo'
+ import IconBtn from '@/components/ui/IconBtn'
+ import LibraryIcon from '@/components/ui/LibraryIcon'
+ import { useAppNavigation } from '@/contexts/AppNavigationContext'
+ import { useUser } from '@/contexts/UserContext'
+ import { useTypeSafeTranslations } from '@/hooks/useTypeSafeTranslations'
+-import { withBasePath } from '@/lib/basePath'
+ import { resolveEffectiveLibrary } from '@/lib/libraries'
+ import { Library } from '@/types/api'
+-import Image from 'next/image'
+ import { usePathname } from 'next/navigation'
+ import { useEffect, useRef } from 'react'
+ import SideRailContent from './SideRailContent'
+@@ -70,7 +69,7 @@ export default function SideRailMobileDrawer({ isOpen, onClose, libraries, curre
+       >
+         <div className="border-primary/30 shrink-0 border-b px-4 py-3">
+           <div className="text-foreground flex items-center gap-2 p-1">
+-            <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} className="h-8 w-8 min-w-8" />
++            <StrmLogo className="h-8 w-8 min-w-8" />
+             <span className="text-xl">audiobookshelf</span>
+           </div>
+         </div>
+diff --git a/src/app/(main)/account/page.tsx b/src/app/(main)/account/page.tsx
+index dc9f0ac..64d3e8a 100644
+--- a/src/app/(main)/account/page.tsx
++++ b/src/app/(main)/account/page.tsx
+@@ -9,6 +9,7 @@ import { cookies } from 'next/headers'
+ import AccountActionsRow from './AccountActionsRow'
+ import AccountEReaderDevices from './AccountEReaderDevices'
+ import AuthSessionsTable from './AuthSessionsTable'
++import { LogoSelector } from '@/components/StrmLogo'
+ import ThemeSelector from './ThemeSelector'
+ import UserLanguageSelector from './UserLanguageSelector'
+ 
+@@ -47,6 +48,7 @@ export default async function AccountPage() {
+         <div className="w-full">
+           <ThemeSelector value={currentTheme} label={t('LabelTheme')} />
+         </div>
++        <LogoSelector />
+         <div className="bg-border h-px w-full" />
+         <AccountEReaderDevices />
+         <AuthSessionsTable />
+diff --git a/src/app/(main)/settings/GeneralSettingsClient.tsx b/src/app/(main)/settings/GeneralSettingsClient.tsx
+index 43dcdba..45e2755 100644
+--- a/src/app/(main)/settings/GeneralSettingsClient.tsx
++++ b/src/app/(main)/settings/GeneralSettingsClient.tsx
+@@ -17,6 +17,19 @@ import { updateServerSettings, updateSortingPrefixes } from './actions'
+ import { dateFormatOptions, timeFormatOptions } from './settingsConstants'
+ import SettingsToggleSwitch from './SettingsToggleSwitch'
+ 
++const shelfLabels = {
++  'continue-listening': 'LabelContinueListening',
++  'continue-reading': 'LabelContinueReading',
++  'continue-series': 'LabelContinueSeries',
++  'recently-added': 'LabelRecentlyAdded',
++  'recent-series': 'LabelRecentSeries',
++  discover: 'LabelDiscover',
++  'listen-again': 'LabelListenAgain',
++  'read-again': 'LabelReadAgain',
++  'newest-authors': 'LabelNewestAuthors',
++  'newest-episodes': 'LabelNewestEpisodes'
++} as const
++
+ function normalizeCorsOrigin(text: string): string {
+   return text.trim().toLowerCase()
+ }
+@@ -127,6 +140,14 @@ export default function GeneralSettingsClient() {
+     handleSaveSettings(updatedSettings)
+   }
+ 
++  const order = serverSettings.homeModulesOrder ?? []
++  const moveShelf = (index: number, step: number) => {
++    const next = [...order]
++    const [id] = next.splice(index, 1)
++    next.splice(index + step, 0, id)
++    handleSettingChanged('homeModulesOrder', next)
++  }
++
+   const handleLanguageChanged = async (language: string) => {
+     const previousSettings = serverSettings
+     const updatedSettings = { ...serverSettings, language } as ServerSettings
+@@ -294,6 +315,67 @@ export default function GeneralSettingsClient() {
+             onChange={(value) => handleSettingChanged('homeBookshelfView', value)}
+             tooltip={t('LabelSettingsBookshelfViewHelp')}
+           />
++          <SettingsToggleSwitch
++            label={t('LabelContinueListening') + ' / ' + t('LabelContinueReading')}
++            value={serverSettings.homeShowContinueItems !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowContinueItems', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelContinueSeries')}
++            value={serverSettings.homeShowContinueSeries !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowContinueSeries', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelRecentlyAdded')}
++            value={serverSettings.homeShowRecentlyAdded !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowRecentlyAdded', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelRecentSeries')}
++            value={serverSettings.homeShowRecentSeries !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowRecentSeries', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelDiscover')}
++            value={serverSettings.homeShowDiscover !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowDiscover', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelListenAgain') + ' / ' + t('LabelReadAgain')}
++            value={serverSettings.homeShowListenAgain !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowListenAgain', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelNewestAuthors')}
++            value={serverSettings.homeShowNewestAuthors !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowNewestAuthors', value)}
++          />
++          <SettingsToggleSwitch
++            label={t('LabelNewestEpisodes')}
++            value={serverSettings.homeShowNewestEpisodes !== false}
++            disabled={isPending}
++            onChange={(value) => handleSettingChanged('homeShowNewestEpisodes', value)}
++          />
++          <details>
++            <summary className="cursor-pointer">{t('ButtonHome')} · {t('LabelSortBy')}</summary>
++            {order.map((id, index) => {
++              const label = t(shelfLabels[id as keyof typeof shelfLabels])
++              return (
++                <div key={id} className="flex max-w-96 items-center gap-3 py-1">
++                  <span className="flex-1">{label}</span>
++                  <button type="button" disabled={isPending || index === 0} aria-label={label + ' ↑'} onClick={() => moveShelf(index, -1)}>↑</button>
++                  <button type="button" disabled={isPending || index === order.length - 1} aria-label={label + ' ↓'} onClick={() => moveShelf(index, 1)}>↓</button>
++                </div>
++              )
++            })}
++          </details>
+           <SettingsToggleSwitch
+             label={t('LabelSettingsLibraryBookshelfView')}
+             value={serverSettings?.bookshelfView === BookshelfView.STANDARD}
+diff --git a/src/app/global-error.tsx b/src/app/global-error.tsx
+index 75714b7..05c1678 100644
+--- a/src/app/global-error.tsx
++++ b/src/app/global-error.tsx
+@@ -16,7 +16,7 @@ const TEXT = {
+ }
+ 
+ // Same as DEFAULT_THEME in lib/theme.ts, which cannot be imported here because it uses next/headers.
+-const DEFAULT_THEME = 'dark'
++const DEFAULT_THEME = 'nebula'
+ 
+ const buttonClass =
+   'border-border bg-primary text-button-foreground hover:bg-bg-hover inline-flex h-10 cursor-pointer items-center justify-center rounded-md border px-8 shadow-md'
+diff --git a/src/app/internal-api/set-theme/route.ts b/src/app/internal-api/set-theme/route.ts
+index fd7630a..2ee54b5 100644
+--- a/src/app/internal-api/set-theme/route.ts
++++ b/src/app/internal-api/set-theme/route.ts
+@@ -1,3 +1,4 @@
++import { strmThemes } from '@/lib/strm'
+ import { NextResponse } from 'next/server'
+ import { COOKIE_NAMES, setPreferenceCookie } from '@/lib/cookies'
+ import { rejectCrossOriginRequest } from '@/lib/sameOriginRequest'
+@@ -9,7 +10,7 @@ export async function POST(request: Request) {
+   try {
+     const { theme } = await request.json()
+ 
+-    const availableThemes = ['light', 'dark', 'black']
++    const availableThemes = ['light', 'dark', 'black', ...strmThemes]
+     if (!theme || typeof theme !== 'string' || !availableThemes.includes(theme)) {
+       return NextResponse.json({ error: 'Invalid theme parameter' }, { status: 400 })
+     }
+diff --git a/src/assets/themes.css b/src/assets/themes.css
+index b6d3916..5851e89 100644
+--- a/src/assets/themes.css
++++ b/src/assets/themes.css
+@@ -84,6 +84,7 @@
+ }
+ 
+ /* Light theme */
++.theme-porcelain,
+ .theme-light {
+   --tc-primary: #ededed;
+   --tc-primary-hover: #f5f5f5;
+@@ -222,3 +223,53 @@
+   --heatmap-outline-empty: rgba(27, 31, 35, 0.06);
+   --heatmap-outline-fill: rgba(255, 255, 255, 0.03);
+ }
++
++.theme-nebula {
++  --tc-background: #151820;
++  --tc-primary: #0d1118;
++  --tc-track-progress: #28d6b5;
++  --tc-dropdown-item-selected: #28d6b5;
++  --tc-page-gradient: linear-gradient(130deg, rgba(40, 214, 181, 0.09), transparent 34%),
++    linear-gradient(310deg, rgba(245, 184, 75, 0.08), transparent 28%),
++    linear-gradient(180deg, #171c25 0%, #10141c 58%, #0c1017 100%);
++}
++
++.theme-obsidian {
++  --tc-background: #101217;
++  --tc-primary: #07090d;
++  --tc-track-progress: #9aa7ff;
++  --tc-dropdown-item-selected: #9aa7ff;
++  --tc-page-gradient: linear-gradient(140deg, rgba(154, 167, 255, 0.12), transparent 32%),
++    linear-gradient(300deg, rgba(120, 166, 255, 0.08), transparent 30%),
++    linear-gradient(180deg, #131722 0%, #0a0d13 64%, #06080c 100%);
++}
++
++.theme-aurora {
++  --tc-background: #18231f;
++  --tc-primary: #0f1715;
++  --tc-track-progress: #8ee6c8;
++  --tc-dropdown-item-selected: #8ee6c8;
++  --tc-page-gradient: linear-gradient(135deg, rgba(142, 230, 200, 0.14), transparent 32%),
++    linear-gradient(315deg, rgba(159, 213, 255, 0.12), transparent 30%),
++    linear-gradient(180deg, #223029 0%, #121c19 62%, #0b1211 100%);
++}
++
++.theme-ember {
++  --tc-background: #221916;
++  --tc-primary: #160d0b;
++  --tc-track-progress: #ffb86b;
++  --tc-dropdown-item-selected: #ffb86b;
++  --tc-page-gradient: linear-gradient(135deg, rgba(255, 184, 107, 0.14), transparent 32%),
++    linear-gradient(315deg, rgba(255, 111, 83, 0.1), transparent 28%),
++    linear-gradient(180deg, #2a1d19 0%, #17100e 62%, #100907 100%);
++}
++
++.theme-porcelain {
++  --tc-background: #eef3f8;
++  --tc-primary: #dfe8f0;
++  --tc-track-progress: #2f7dd1;
++  --tc-dropdown-item-selected: #2f7dd1;
++  --tc-page-gradient: linear-gradient(135deg, rgba(47, 125, 209, 0.12), transparent 32%),
++    linear-gradient(315deg, rgba(46, 157, 113, 0.09), transparent 28%),
++    linear-gradient(180deg, #f8fbff 0%, #eaf1f8 60%, #dfe8f0 100%);
++}
+diff --git a/src/components/StrmLogo.tsx b/src/components/StrmLogo.tsx
+new file mode 100644
+index 0000000..069fc4d
+--- /dev/null
++++ b/src/components/StrmLogo.tsx
+@@ -0,0 +1,55 @@
++'use client'
++
++import Dropdown from '@/components/ui/Dropdown'
++import { withBasePath } from '@/lib/basePath'
++import { COOKIE_NAMES, writePreferenceCookie } from '@/lib/cookies'
++import { optionFor, strmLogos, strmThemes } from '@/lib/strm'
++import { useTranslations } from 'next-intl'
++import Image from 'next/image'
++import { useRouter } from 'next/navigation'
++import { useEffect, useSyncExternalStore } from 'react'
++
++const logoKey = 'abs-ui-logo'
++const eventName = 'abs-ui-logo-change'
++function subscribe(onChange: () => void) {
++  window.addEventListener(eventName, onChange)
++  window.addEventListener('storage', onChange)
++  return () => {
++    window.removeEventListener(eventName, onChange)
++    window.removeEventListener('storage', onChange)
++  }
++}
++function readLogo() {
++  const value = localStorage.getItem(logoKey) || 'classic'
++  return strmLogos.includes(value) ? value : 'classic'
++}
++function useLogo() {
++  return useSyncExternalStore(subscribe, readLogo, () => 'classic')
++}
++export function LogoSelector() {
++  const t = useTranslations()
++  const logo = useLogo()
++  return (
++    <Dropdown
++      value={logo}
++      items={strmLogos.map(optionFor)}
++      label={t('LabelLogo')}
++      onChange={(value) => {
++        localStorage.setItem(logoKey, String(value))
++        window.dispatchEvent(new Event(eventName))
++      }}
++    />
++  )
++}
++export default function StrmLogo({ className, priority }: { className: string; priority?: boolean }) {
++  const logo = useLogo()
++  const router = useRouter()
++  useEffect(() => {
++    const legacy = localStorage.getItem('abs-ui-theme')
++    if (!legacy || !strmThemes.includes(legacy)) return
++    if (document.cookie.split('; ').some((cookie) => cookie.startsWith(COOKIE_NAMES.theme + '='))) return
++    writePreferenceCookie(COOKIE_NAMES.theme, legacy)
++    router.refresh()
++  }, [router])
++  return <Image src={withBasePath('/brand/logo-' + logo + '.svg')} alt="" width={40} height={40} priority={priority} className={className} />
++}
+diff --git a/src/components/widgets/ThemeDropdown.tsx b/src/components/widgets/ThemeDropdown.tsx
+index 604d086..43c1ba0 100644
+--- a/src/components/widgets/ThemeDropdown.tsx
++++ b/src/components/widgets/ThemeDropdown.tsx
+@@ -1,4 +1,5 @@
+ import { useTranslations } from 'next-intl'
++import { optionFor, strmThemes } from '@/lib/strm'
+ import Dropdown from '../ui/Dropdown'
+ 
+ interface ThemeDropdownProps {
+@@ -15,7 +16,8 @@ export default function ThemeDropdown(props: ThemeDropdownProps) {
+   const themeOptions = [
+     { text: t('LabelThemeDark'), value: 'dark' },
+     { text: t('LabelThemeLight'), value: 'light' },
+-    { text: t('LabelThemeBlack'), value: 'black' }
++    { text: t('LabelThemeBlack'), value: 'black' },
++    ...strmThemes.map(optionFor)
+   ]
+ 
+   return (
+diff --git a/src/hooks/usePlayerHandler.ts b/src/hooks/usePlayerHandler.ts
+index 5043f36..6cd0dd7 100644
+--- a/src/hooks/usePlayerHandler.ts
++++ b/src/hooks/usePlayerHandler.ts
+@@ -350,6 +350,8 @@ export function usePlayerHandler(options: UsePlayerHandlerOptions = {}): UsePlay
+     if (playerKindRef.current !== 'local' || isCastingRef.current) return
+     if (isHlsTranscodeRef.current || isRetryingTranscodeRef.current) return
+ 
++    // A transient relay error should not start a full cloud-book transcode.
++    if (audioTracksRef.current.some((track) => track.mimeType === 'application/x-audiobookshelf-strm')) return
+     isRetryingTranscodeRef.current = true
+     const request = ++playRequestRef.current
+ 
+diff --git a/src/lib/player/LocalAudioPlayer.ts b/src/lib/player/LocalAudioPlayer.ts
+index 2a2de24..76338e6 100644
+--- a/src/lib/player/LocalAudioPlayer.ts
++++ b/src/lib/player/LocalAudioPlayer.ts
+@@ -187,6 +187,10 @@ export class LocalAudioPlayer {
+ 
+     // currentTime assignment is async, so getCurrentTime() must keep reporting trackStartTime
+     // until 'seeked' confirms it landed.
++    const duration = this.player.duration
++    if (!this.isHlsTranscode && Number.isFinite(duration) && duration > 0 && this.trackStartTime > duration) {
++      this.trackStartTime = 0
++    }
+     const needsSeek = !this.isHlsTranscode && this.player.currentTime !== this.trackStartTime
+     if (needsSeek) {
+       this.player.currentTime = this.trackStartTime
+diff --git a/src/lib/strm.ts b/src/lib/strm.ts
+new file mode 100644
+index 0000000..b0251a9
+--- /dev/null
++++ b/src/lib/strm.ts
+@@ -0,0 +1,3 @@
++export const strmThemes = ['classic', 'nebula', 'obsidian', 'aurora', 'ember', 'porcelain']
++export const strmLogos = ['classic', 'orbit', 'pulse', 'bamboo', 'cinder', 'paper']
++export const optionFor = (value: string) => ({ value, text: value[0].toUpperCase() + value.slice(1) })
+diff --git a/src/lib/theme.ts b/src/lib/theme.ts
+index 58d8e1f..fee4693 100644
+--- a/src/lib/theme.ts
++++ b/src/lib/theme.ts
+@@ -3,7 +3,7 @@ import { COOKIE_NAMES } from '@/lib/cookies'
+ 
+ export type ThemeName = 'light' | 'dark' | 'black' | string
+ 
+-const DEFAULT_THEME: ThemeName = 'dark'
++const DEFAULT_THEME: ThemeName = 'nebula'
+ 
+ /**
+  * Get the current theme from cookies (server-side)
+diff --git a/src/proxy.ts b/src/proxy.ts
+index 04ff0b5..d932cdb 100644
+--- a/src/proxy.ts
++++ b/src/proxy.ts
+@@ -19,7 +19,6 @@ export async function proxy(request: NextRequest) {
+   const accessTokenCookie = request.cookies.get('access_token')?.value
+   const refreshTokenCookie = request.cookies.get('refresh_token')?.value
+   const languageCookie = request.cookies.get(COOKIE_NAMES.language)?.value
+-  const themeCookie = request.cookies.get(COOKIE_NAMES.theme)?.value
+   const path = pathname + search
+ 
+   const hasValidAccessToken = isSessionTokenValid(accessTokenCookie)
+@@ -73,17 +72,11 @@ export async function proxy(request: NextRequest) {
+     }
+   }
+ 
+-  // Set default theme if cookie doesn't exist
+-  const shouldSetDefaultTheme = !themeCookie
+-
+-  // Helper function to set language and theme cookies on any response
++  // Leave theme unset for first-visit migration from the Vue client.
+   const setLanguageCookie = (response: NextResponse) => {
+     if (serverLanguage) {
+       setPreferenceCookie(response.cookies, COOKIE_NAMES.language, serverLanguage)
+     }
+-    if (shouldSetDefaultTheme) {
+-      setPreferenceCookie(response.cookies, COOKIE_NAMES.theme, 'dark')
+-    }
+     return response
+   }
+ 
+diff --git a/src/types/api.ts b/src/types/api.ts
+index d439000..b89f543 100644
+--- a/src/types/api.ts
++++ b/src/types/api.ts
+@@ -105,6 +105,15 @@ export interface ServerSettings {
+ 
+   // Bookshelf Display
+   homeBookshelfView: BookshelfView
++  homeModulesOrder: string[]
++  homeShowContinueItems: boolean
++  homeShowContinueSeries: boolean
++  homeShowRecentlyAdded: boolean
++  homeShowRecentSeries: boolean
++  homeShowDiscover: boolean
++  homeShowListenAgain: boolean
++  homeShowNewestAuthors: boolean
++  homeShowNewestEpisodes: boolean
+   bookshelfView: BookshelfView
+ 
+   // Podcasts

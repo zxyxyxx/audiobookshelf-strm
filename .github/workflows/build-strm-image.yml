@@ -1,81 +1,78 @@
 name: Build STRM Docker Image
 
-# 构建 STRM 定制版 Docker 镜像并推送到 GitHub 容器仓库 (GHCR)。
-# 双架构 (amd64 + arm64) 各在原生 runner 上构建，最后合并为多架构 manifest。
-# 注意：不要用 QEMU 模拟 arm64 —— node:20-alpine 里的 npm 在 QEMU 下会段错误 (exit 139)。
-# 触发方式：
-#   1) 推送形如 strm-v2.35.1 的 tag 时自动构建（镜像 tag 取 2.35.1）
-#   2) 在 Actions 页面手动运行 (workflow_dispatch)，可自定义镜像 tag
-#   3) 被 auto-update-strm.yml 自动调用 (workflow_call)
-# 镜像地址：ghcr.io/<你的用户名>/audiobookshelf-strm
-
 on:
   push:
-    tags:
-      - 'strm-v*.*.*'
+    tags: ['strm-v*.*.*']
   workflow_dispatch:
     inputs:
       tag:
-        description: '镜像 tag（如 2.35.1 或 latest）'
+        description: '镜像标签（测试用 v3-test，正式重试使用对应版本号）'
         required: true
-        default: 'latest'
+        default: 'v3-test'
+        type: string
   workflow_call:
     inputs:
       ref:
-        description: '要构建的 git ref（分支/tag/sha）'
         required: true
         type: string
       image_tag:
-        description: '镜像版本 tag（如 2.36.0）'
         required: true
         type: string
+
+permissions:
+  contents: read
+  packages: write
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/audiobookshelf-strm
 
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      tag: ${{ steps.meta.outputs.tag }}
+      upstream: ${{ steps.meta.outputs.upstream }}
+      built: ${{ steps.meta.outputs.built }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Resolve release metadata
+        id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.image_tag || inputs.tag }}
+        run: |
+          tag=${REQUESTED_TAG:-${GITHUB_REF_NAME#strm-v}}
+          [[ "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ && "$tag" != latest ]]
+          version=$(node -p "require('./package.json').version")
+          if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            [[ "$tag" == "$version" || "$tag" == "$version".* ]]
+          fi
+          echo "upstream=v$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - run: node --test strm-test/*.test.js
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
         include:
-          # arm64 用 GitHub 的原生 ARM runner（ubuntu-24.04-arm）：公开仓库免费，
-          # 私有仓库需要付费计划；若跑不起来，删掉下面 arm64 那两行即可只出 amd64 镜像。
-          # Native ARM runner: free for public repos, paid plans for private ones.
           - platform: linux/amd64
             runner: ubuntu-24.04
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      # Resolve the metadata baked into the image so /api/status can answer
-      # "which upstream release + commit is this?" without guessing.
-      - name: Resolve STRM build metadata
-        id: meta
-        run: |
-          REF="${{ inputs.ref || github.ref_name }}"
-          case "$REF" in
-            strm-v*) UPSTREAM="v${REF#strm-v}" ;;
-            v[0-9]*) UPSTREAM="$REF" ;;
-            [0-9]*)  UPSTREAM="v$REF" ;;
-            *)       UPSTREAM="v$(node -p "require('./package.json').version")" ;;
-          esac
-          # A fork patch tag (strm-v2.37.2.1) still tracks upstream v2.37.2:
-          # drop the 4th numeric component so the reported base stays truthful.
-          UPSTREAM=$(printf '%s' "$UPSTREAM" | sed -E 's/^v([0-9]+)\.([0-9]+)\.([0-9]+)(\.[0-9]+)*$/v\1.\2.\3/')
-          echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          echo "STRM build metadata: upstream=$UPSTREAM sha=$(git rev-parse --short HEAD) ref=$REF"
-
+          ref: ${{ needs.check.outputs.sha }}
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -93,46 +90,40 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           build-args: |
-            GIT_SHA=${{ steps.meta.outputs.sha }}
-            UPSTREAM_TAG=${{ steps.meta.outputs.upstream }}
-            BUILD_TIME=${{ steps.meta.outputs.built }}
+            GIT_SHA=${{ needs.check.outputs.sha }}
+            UPSTREAM_TAG=${{ needs.check.outputs.upstream }}
+            BUILD_TIME=${{ needs.check.outputs.built }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
 
-      - name: Export digest
+      - name: Verify container before publishing tags
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          EXPECTED: ${{ needs.check.outputs.sha }}
         run: |
-          mkdir -p "${{ runner.temp }}/digests"
-          digest="${{ steps.build.outputs.digest }}"
-          touch "${{ runner.temp }}/digests/${digest#sha256:}"
-
-      - name: Upload digest
-        uses: actions/upload-artifact@v4
+          docker run -d --name abs-test -p 127.0.0.1:2048:80 "$IMAGE@$DIGEST"
+          trap 'docker logs abs-test; docker rm -f abs-test' EXIT
+          base=http://127.0.0.1:2048
+          curl -fsS --retry 24 --retry-delay 2 --retry-all-errors "$base/healthcheck"
+          curl -fsS "$base/status" | jq -e --arg sha "$EXPECTED" '.strmBuild.gitSha == $sha and .strmBuild.isStrmFork'
+          curl -fsS "$base/audiobookshelf/login" -o /tmp/login.html
+          grep -q 'theme-nebula' /tmp/login.html
+          curl -fsS "$base/audiobookshelf/brand/logo-bamboo.svg" -o /dev/null
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
         with:
-          name: digest-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+          name: digest-${{ matrix.runner }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
+          overwrite: true
 
   merge:
     runs-on: ubuntu-24.04
-    needs: build
-    permissions:
-      packages: write
+    needs: [check, build]
     steps:
-      - name: 计算镜像 tag
-        id: tags
-        run: |
-          if [ -n "${{ inputs.image_tag }}" ]; then
-            V="${{ inputs.image_tag }}"            # 被 auto-update 调用
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            V="${GITHUB_REF_NAME#strm-v}"          # 推送 strm-v2.35.1 -> 2.35.1
-          else
-            V="${{ inputs.tag }}"                  # 手动运行
-          fi
-          echo "list=${IMAGE}:${V},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
-          echo "将构建: ${IMAGE}:${V} 和 ${IMAGE}:latest"
-
       - name: Download digests
         uses: actions/download-artifact@v4
         with:
@@ -150,9 +141,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create manifest list and push
+      - name: Publish multi-arch manifest
         working-directory: /tmp/digests
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          docker buildx imagetools create \
-            $(echo "${{ steps.tags.outputs.list }}" | tr ',' '\n' | sed 's/^/-t /' | tr '\n' ' ') \
-            $(printf "${IMAGE}@sha256:%s " *)
+          digests=(*)
+          [[ ${#digests[@]} == 2 ]]
+          tags=(-t "$IMAGE:$TAG")
+          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            release=$(gh api "repos/$GITHUB_REPOSITORY/commits/strm-v$TAG" --jq .sha)
+            [[ "$release" == "$SHA" ]]
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/strm" --jq .sha)
+            if [[ "$SHA" == "$head" ]]; then tags+=(-t "$IMAGE:latest"); fi
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE@sha256:${digests[0]}" "$IMAGE@sha256:${digests[1]}"

@@ -1,13 +1,13 @@
 ARG NUSQLITE3_DIR="/usr/local/lib/nusqlite3"
 ARG NUSQLITE3_PATH="${NUSQLITE3_DIR}/libnusqlite3.so"
 
-### STAGE 0: Fetch the pinned React client runtime. ###
-FROM node:24.22.3-alpine AS fetch-client
-
-WORKDIR /fetch
-COPY package.json /fetch/package.json
-COPY scripts/fetch-client-react-runtime.js /fetch/scripts/fetch-client-react-runtime.js
-RUN node scripts/fetch-client-react-runtime.js --out /out/client-react
+### STAGE 0: Build the portable React runtime with STRM customizations. ###
+FROM --platform=$BUILDPLATFORM node:24.22.3-bookworm-slim AS build-client
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && npm install -g pnpm@12.11.2
+WORKDIR /client
+COPY package.json ./
+COPY scripts/build-strm-client.js scripts/strm-react.patch ./scripts/
+RUN node scripts/build-strm-client.js
 
 ### STAGE 1: Compile server on the builder CPU (avoid QEMU SIGILL from tsc on arm64) ###
 FROM --platform=$BUILDPLATFORM node:24.22.3-alpine AS compile-server
@@ -76,9 +76,11 @@ WORKDIR /app
 
 # The React runtime must be writable: startup rewrites the base-path placeholder
 # and Next writes its cache under .next.
-COPY --from=fetch-client /out/client-react /app/client-react
+COPY --from=build-client /client/client-react /app/client-react
 RUN chmod -R a+rwX /app/client-react/.next
-COPY --from=build-server /server /app
+COPY --from=build-server /server/dist-server /app/dist-server
+COPY --from=build-server /server/package.json /app/package.json
+COPY --from=build-server /server/node_modules /app/node_modules
 COPY --from=build-server ${NUSQLITE3_PATH} ${NUSQLITE3_PATH}
 
 EXPOSE 80

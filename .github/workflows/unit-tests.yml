@@ -44,5 +44,8 @@ jobs:
       - name: Run lint
         run: npm run lint
 
+      - name: Run STRM regression tests
+        run: node --test strm-test/*.test.js
+
       - name: Run tests
         run: npm test

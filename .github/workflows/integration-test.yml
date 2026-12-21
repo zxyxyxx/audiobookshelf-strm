@@ -13,6 +13,8 @@ on:
       - package.json
       - tsconfig.server.json
       - scripts/fetch-client-react-runtime.js
+      - scripts/build-strm-client.js
+      - scripts/strm-react.patch
       - .github/workflows/integration-test.yml
 
 jobs:
@@ -27,6 +29,9 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: 'npm'
+
+      - name: Check STRM client patch against the pinned release
+        run: node scripts/build-strm-client.js --check
 
       - name: install pkg (using yao-pkg fork for targeting node24)
         run: npm install -g @yao-pkg/pkg
