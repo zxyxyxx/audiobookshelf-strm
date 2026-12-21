@@ -1,4 +1,4 @@
-# Audiobookshelf STRM —— 海外 ARM64 服务器部署模板
+# Audiobookshelf STRM Plus —— 海外 ARM64 服务器部署模板
 # Overseas ARM64 server template (Ampere / Graviton / 甲骨文 ARM / Hetzner CAX ...)
 #
 # 与 nas/docker-compose.yml 的区别 / differences from the NAS template:
@@ -17,7 +17,7 @@
 services:
   audiobookshelf-strm:
     container_name: audiobookshelf-strm
-    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 首次升级建议在发布后锁定 :3.0.0
+    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 首次升级建议锁定 :3.0.0
     platform: linux/arm64                                # 多架构镜像会自动选 arm64，写出来更明确
     ports:
       - "2048:80"                                        # 建议前面套 Caddy/Nginx 做 TLS

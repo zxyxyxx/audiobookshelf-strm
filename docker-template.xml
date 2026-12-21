@@ -1,26 +1,26 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>audiobookshelf</Name>
-  <Repository>ghcr.io/advplyr/audiobookshelf</Repository>
-  <Registry>https://hub.docker.com/r/advplyr/audiobookshelf/</Registry>
+  <Name>audiobookshelf-strm</Name>
+  <Repository>ghcr.io/zxyxyxx/audiobookshelf-strm:latest</Repository>
+  <Registry>https://github.com/zxyxyxx/audiobookshelf-strm/pkgs/container/audiobookshelf-strm</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://forums.unraid.net/topic/112698-support-audiobookshelf/</Support>
-  <Project>https://github.com/advplyr/audiobookshelf</Project>
-  <Overview>Self-hosted audiobook and podcast server and web app. Supports multi-user w/ permissions and keeps progress in sync across devices. Free &amp; open source mobile apps. Consider contributing by posting feedback, suggestions, feature requests on github or the forums.</Overview>
+  <Support>https://github.com/zxyxyxx/audiobookshelf-strm/issues</Support>
+  <Project>https://github.com/zxyxyxx/audiobookshelf-strm</Project>
+  <Overview>Audiobookshelf STRM Plus streams local and remote audiobooks and podcasts with STRM path mapping, resume preloading and optional disk caching. Supports AMD64 and ARM64.</Overview>
   <Category>MediaApp:Books MediaServer:Books MediaApp:Other MediaServer:Other</Category>
-  <WebUI>http://[IP]:[PORT:80]</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/advplyr/docker-templates/master/audiobookshelf.xml</TemplateURL>
-  <Icon>https://github.com/advplyr/audiobookshelf/raw/master/images/Logo.png</Icon>
+  <WebUI>http://[IP]:[PORT:80]/audiobookshelf/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/zxyxyxx/audiobookshelf-strm/strm/docker-template.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/zxyxyxx/audiobookshelf-strm/strm/images/Logo.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
   <DateInstalled>1629238508</DateInstalled>
   <DonateText/>
   <DonateLink/>
-  <Description>Self-hosted audiobook and podcast server and web app. Supports multi-user w/ permissions and keeps progress in sync across devices. Free &amp; open source mobile apps. Consider contributing by posting feedback, suggestions, feature requests on github or the forums.</Description>
+  <Description>Audiobookshelf STRM Plus streams local and remote audiobooks and podcasts with STRM path mapping, resume preloading and optional disk caching. Supports AMD64 and ARM64.</Description>
   <Networking>
     <Mode>bridge</Mode>
     <Publish>

@@ -130,7 +130,8 @@ index f263770..d408635 100644
        <div className="safe-px-2 md:safe-px-6 absolute inset-s-0 top-0 flex h-16 w-full items-center justify-start">
 -        <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} className="me-2 h-8 w-8 min-w-8 sm:me-4 sm:h-10 sm:w-10 sm:min-w-10" />
 +        <StrmLogo className="me-2 h-8 w-8 min-w-8 sm:me-4 sm:h-10 sm:w-10 sm:min-w-10" />
-         <p className="hidden text-xl lg:block">audiobookshelf</p>
+-        <p className="hidden text-xl lg:block">audiobookshelf</p>
++        <p className="hidden text-lg lg:block">Audiobookshelf STRM Plus</p>
        </div>
        <div className="h-dvh w-full overflow-x-hidden overflow-y-auto py-16">{children}</div>
 diff --git a/src/app/(main)/AppBar.tsx b/src/app/(main)/AppBar.tsx
@@ -162,7 +163,8 @@ index 55c44e2..8ea5228 100644
      <>
 -      <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} priority className="h-8 w-8 min-w-8 sm:h-10 sm:w-10 sm:min-w-10" />
 +      <StrmLogo priority className="h-8 w-8 min-w-8 sm:h-10 sm:w-10 sm:min-w-10" />
-       <span className="hidden text-xl hover:underline lg:block">audiobookshelf</span>
+-      <span className="hidden text-xl hover:underline lg:block">audiobookshelf</span>
++      <span className="hidden text-lg hover:underline lg:block">Audiobookshelf STRM Plus</span>
      </>
    )
 diff --git a/src/app/(main)/SideRailMobileDrawer.tsx b/src/app/(main)/SideRailMobileDrawer.tsx
@@ -191,7 +193,8 @@ index 6de6e13..4b21b58 100644
            <div className="text-foreground flex items-center gap-2 p-1">
 -            <Image src={withBasePath('/images/icon.svg')} alt="" width={40} height={40} className="h-8 w-8 min-w-8" />
 +            <StrmLogo className="h-8 w-8 min-w-8" />
-             <span className="text-xl">audiobookshelf</span>
+-            <span className="text-xl">audiobookshelf</span>
++            <span className="text-base leading-tight">Audiobookshelf STRM Plus</span>
            </div>
          </div>
 diff --git a/src/app/(main)/account/page.tsx b/src/app/(main)/account/page.tsx

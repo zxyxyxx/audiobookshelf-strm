@@ -29,7 +29,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.payload.issue.number,
-                body: "Thank you for opening an issue! To help us review your request efficiently, please use one of the provided issue templates. If you're seeking information or have a general question, consider opening a Discussion or joining the conversation on our Discord. Thanks!"
+                body: "Thank you for opening an issue! To help us review your request efficiently, please use one of the provided issue templates. For installation and configuration, see the [STRM Plus guide](https://github.com/zxyxyxx/audiobookshelf-strm/blob/strm/nas/README.md)."
               });
 
               // Close the issue

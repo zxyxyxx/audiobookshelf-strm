@@ -61,7 +61,7 @@ ARG GIT_SHA=""
 ARG UPSTREAM_TAG=""
 ARG BUILD_TIME=""
 
-LABEL org.opencontainers.image.title="audiobookshelf-strm" \
+LABEL org.opencontainers.image.title="Audiobookshelf STRM Plus" \
       org.opencontainers.image.source="https://github.com/zxyxyxx/audiobookshelf-strm" \
       org.opencontainers.image.version="${UPSTREAM_TAG}" \
       org.opencontainers.image.revision="${GIT_SHA}"

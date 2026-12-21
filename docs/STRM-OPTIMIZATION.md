@@ -1,4 +1,4 @@
-# STRM 定制版优化说明 / STRM Fork Optimization Notes
+# Audiobookshelf STRM Plus · v2 优化记录 / v2 optimization history
 
 > 本文记录 v2 系列的优化历史。v3 的 React 客户端、扫描参数、发布流程与健康检查见 [部署指南](../nas/README.md)。
 

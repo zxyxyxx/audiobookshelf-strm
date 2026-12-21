@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "buildNumber": 1,
   "clientReactRelease": "v1.0.1",
-  "description": "Self-hosted audiobook and podcast server",
+  "description": "Audiobookshelf STRM Plus for NAS and remote audiobook libraries",
   "main": "dist-server/index.js",
   "scripts": {
     "build:server": "npm run clean && tsc -p tsconfig.server.json",
@@ -40,6 +40,9 @@
     "recursive": true
   },
   "author": "advplyr",
+  "contributors": ["2222221029", "zxyxyxx"],
+  "repository": "github:zxyxyxx/audiobookshelf-strm",
+  "bugs": "https://github.com/zxyxyxx/audiobookshelf-strm/issues",
   "license": "GPL-3.0",
   "engines": {
     "node": ">=24"

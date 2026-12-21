@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Discord
-    url: https://discord.gg/HQgCbd6E75
-    about: Ask questions, get help troubleshooting, and join the Abs community here.
+  - name: 部署与配置 / Deployment guide
+    url: https://github.com/zxyxyxx/audiobookshelf-strm/blob/strm/nas/README.md
+    about: NAS、ARM64、OpenList 和 STRM 环境变量 / Setup, upgrades and configuration.

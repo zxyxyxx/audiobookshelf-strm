@@ -1,4 +1,4 @@
-# Audiobookshelf STRM 定制版 —— NAS 部署模板
+# Audiobookshelf STRM Plus —— NAS 部署模板
 # 镜像由 GitHub Actions 自动构建并推送到 GHCR（公开，免登录即可拉取）。
 # 自动构建与跨版本升级说明见 nas/README.md。
 #
@@ -8,7 +8,7 @@
 services:
   audiobookshelf-strm:
     container_name: audiobookshelf-strm
-    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 首次升级建议在发布后锁定 :3.0.0
+    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 首次升级建议锁定 :3.0.0
     ports:
       - "2048:80"                       # 宿主端口 2048 -> 容器内部 80；按需改左侧
     environment:

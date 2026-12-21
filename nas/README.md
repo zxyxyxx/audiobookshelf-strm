@@ -1,11 +1,17 @@
-# Audiobookshelf STRM 定制版
+# Audiobookshelf STRM Plus 部署指南
+
+[项目主页](../readme.md) · [反馈问题](https://github.com/zxyxyxx/audiobookshelf-strm/issues/new/choose) · [镜像版本](https://github.com/zxyxyxx/audiobookshelf-strm/pkgs/container/audiobookshelf-strm)
+
+## 首次安装
+
+新建独立的部署目录，按下方第 3、4 步配置并启动。`linux/amd64` 与 `linux/arm64` 使用相同的镜像地址，Docker 会匹配主机架构。使用纯 HTTP 地址时可以移除模板中的 `/CloudNAS` 挂载和示例映射，保留 `.strm` 书库挂载。
 
 ## 从 v2 升级
 
 1. 记录旧镜像的版本或摘要，停止服务，备份配置和元数据卷（含数据库）。用备份副本试运行，避免两个实例同时写入同一份数据。回退时用旧镜像和升级前的备份一起恢复。
 2. v3 移除了旧版用户令牌。把仍依赖它的客户端和脚本迁移到 API Key。保留原有的媒体容器路径，确保已有库和 STRM 文件继续指向正确位置。[官方发布说明](https://github.com/advplyr/audiobookshelf/releases/tag/v3.0.0)
 3. 复制 [NAS 模板](docker-compose.yml) 或 [海外 ARM64 模板](docker-compose.overseas-arm64.yml)，根据实际部署修改卷路径、端口和直链映射。OpenList 与 ABS 同 Docker 网络时可用服务名，否则填容器可达的主机地址。仅通过 HTTP 读取云文件时，仍需挂载存放 .strm 文件的书库。
-4. 镜像发布后可用 `ghcr.io/zxyxyxx/audiobookshelf-strm:3.0.0` 锁定版本。模板默认使用 `latest`。执行以下命令启动并核对版本、提交和健康状态。
+4. 可用 `ghcr.io/zxyxyxx/audiobookshelf-strm:3.0.0` 锁定版本。模板默认使用 `latest`。执行以下命令启动并核对版本、提交和健康状态。
 
 ```sh
 docker compose pull
@@ -32,6 +38,8 @@ REACT_CLIENT_PATH="$PWD/client-react" NODE_ENV=production npm start
 账号页面可以切换 6 套 STRM 主题和 6 个 Logo。初次访问默认星潮（Nebula），同站点浏览器的旧版主题设置会迁移到 Cookie，Logo 沿用 localStorage。管理员可在常规设置中调整首页的 8 组开关和 10 个栏目的顺序。
 
 ## 发布与同步
+
+仓库由 [zxyxyxx](https://github.com/zxyxyxx/audiobookshelf-strm) 维护，源自 [2222221029 的 STRM 项目](https://github.com/2222221029/audiobookshelf-strm)。自动更新从 [Audiobookshelf](https://github.com/advplyr/audiobookshelf) 直接获取稳定版。Git 标签 `strm-vX.Y.Z` 对应镜像 `X.Y.Z`，同一基础版本的 Plus 修订使用 `strm-vX.Y.Z.N` 和 `X.Y.Z.N`。`/status` 中的 `strmBuild` 可用于核对提交。
 
 - [自动更新](../.github/workflows/auto-update-strm.yml) 每两小时检查官方稳定版。同主版本使用 merge，先检查客户端补丁、STRM 回归、lint 和服务端测试，再通过原子推送同时更新 strm 分支与版本标签。跨主版本需要人工迁移，冲突文件列在 Actions 摘要里。
 - [镜像构建](../.github/workflows/build-strm-image.yml) 接收 `strm-vX.Y.Z` 或 `strm-vX.Y.Z.N` 标签。amd64 和 arm64 在各自原生 runner 上启动容器，检查健康、提交、登录页和 Logo，均通过后才合并镜像。正式标签指向当前 strm 分支头时同步更新 latest。手动测试默认使用 v3-test。

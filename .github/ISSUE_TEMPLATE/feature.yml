@@ -1,5 +1,5 @@
-name: 🚀 Feature Request
-description: Request a feature/enhancement
+name: 功能建议 / Feature request
+description: 建议改进 Audiobookshelf STRM Plus / Suggest an improvement.
 title: '[Enhancement]: '
 labels: ['enhancement']
 body:
@@ -11,19 +11,21 @@ body:
       value: '## Web/Server Feature Request Description'
   - type: markdown
     attributes:
-      value: 'Please first search in both issues & discussions for your enhancement.'
+      value: '请先搜索已有问题。Please search existing issues first.'
   - type: dropdown
     id: enhancment-type
     attributes:
       label: Type of Enhancement
       options:
+        - STRM playback and caching
+        - Docker and NAS deployment
         - Server Backend
         - Web Interface/Frontend
         - Documentation
   - type: textarea
     id: describe
     attributes:
-      label: Describe the Feature/Enhancement
+      label: 功能描述 / Describe the feature
       description: Please help us understand what you want.
       placeholder: What is your vision?
     validations:
@@ -43,16 +45,16 @@ body:
       description: Please help us visualize by including a doodle or screenshot.
       placeholder: How could this look?
     validations:
-      required: true
+      required: false
   - type: markdown
     attributes:
       value: '## Web/Server Current Implementation'
   - type: input
     id: version
     attributes:
-      label: Audiobookshelf Server Version
+      label: STRM Plus image version or commit
       description: Do not put 'Latest version', please put your current version number here
-      placeholder: 'e.g. v1.6.60'
+      placeholder: '3.0.0'
     validations:
       required: true
   - type: textarea
