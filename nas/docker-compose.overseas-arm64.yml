@@ -17,26 +17,26 @@
 services:
   audiobookshelf-strm:
     container_name: audiobookshelf-strm
-    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 锁定版本可写 :2.37.2
+    image: ghcr.io/zxyxyxx/audiobookshelf-strm:latest   # 首次升级建议在发布后锁定 :3.0.0
     platform: linux/arm64                                # 多架构镜像会自动选 arm64，写出来更明确
     ports:
       - "2048:80"                                        # 建议前面套 Caddy/Nginx 做 TLS
     environment:
       - TZ=UTC
       # ---- 云直链 / cloud direct URLs ----
-      # OpenList 与 ABS 同机：用 127.0.0.1；不同机：写内网或公网地址
-      - STRM_DIRECT_URL_MAP=/cloud=http://127.0.0.1:5244/d/books
+      # 同一 Docker 网络填 OpenList 服务名，否则用容器可达的主机地址
+      - STRM_DIRECT_URL_MAP=/cloud=http://openlist:5244/d/books
       # ---- 扫描 / scanning ----
       - STRM_SCAN_PROBE=0                # 扫描期不 ffprobe（云文件提速）
       - STRM_SCAN_PROBE_FALLBACK=0       # 没有章节表也不兜底探测
-      - STRM_SCAN_TARGET_SIZE=1          # 读取远端真实大小
+      - STRM_SCAN_TARGET_SIZE=0         # 设为 1 时才查询远程大小，默认并发上限为 4
       - STRM_SCAN_SKIP_PROBE_PATHS=/cloud
       - STRM_ALLOWED_LOCAL_ROOTS=/cloud,/audiobooks   # 安全项：限制 .strm 里的本地路径
       # ---- 跨洲网络 / cross-border network ----
       - STRM_STREAM_TIMEOUT_MS=8000      # cache hit 只打 CDN：黑洞要快速失败才好重试
       - STRM_RESOLVE_TIMEOUT_MS=45000    # cache miss 要翻云盘目录（1500 集 = 15+ 页 API），别掐短
       - STRM_PROBE_TIMEOUT_MS=20000      # 探测超时（默认 10s）
-      - STRM_WARM_TIMEOUT_MS=60000       # 预热/续签超时（默认 30s）
+      - STRM_WARM_TIMEOUT_MS=60000       # 预热/续签超时（默认 55s）
       - STRM_STREAM_RETRY=1              # 最多 2 次尝试（解析失败重试会重新列目录，代价高）
       # - STRM_RESOLVE_HEDGE_MS=5000     # 解析对冲，默认关闭：并行两条 = 双倍夸克请求
       - STRM_BREAKER_THRESHOLD=3         # 连续 3 次 5xx 熔断，避免持续白等
@@ -50,7 +50,7 @@ services:
       # - STRM_UPSTREAM_PROXY=http://user:pass@10.0.0.2:7890
       # - STRM_UPSTREAM_PROXY=direct     # 忽略环境里的 HTTP(S)_PROXY
       # ---- 首播优化 / first play ----
-      - STRM_WARM_ON_ITEM_OPEN=1         # 打开详情页即预热第一轨
+      - STRM_WARM_ON_ITEM_OPEN=1         # 打开详情页即预热续播轨道
       - STRM_URL_REFRESH_AHEAD=1         # 签名 URL 到期前自动续签
       - STRM_URL_REFRESH_AHEAD_MS=60000
       - STRM_PERSIST_URL_CACHE=1         # 重启/升级后免冷启动（写 /metadata，0600）
@@ -65,9 +65,9 @@ services:
       - ./metadata:/metadata
       - /srv/media/audiobooks:/audiobooks:ro
     restart: unless-stopped
-    # 健康检查继承自镜像（GET /public/healthcheck）。如需覆盖：
+    # 健康检查继承自镜像（GET /healthcheck）。如需覆盖：
     # healthcheck:
-    #   test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:80/public/healthcheck').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    #   test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:80/healthcheck').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
     #   interval: 30s
     #   timeout: 5s
     #   retries: 3

@@ -1,3 +1,11 @@
+# Audiobookshelf STRM · v3
+
+支持 STRM 云直链、Range 播放、磁盘缓存、续播预热、首页排序和自定义主题。Docker 构建会自动应用 React 定制补丁。本地开发请用 npm run build:client:strm 构建定制界面，npm run fetch-client 获取官方原版界面。
+
+**从 v2 升级前**，停服备份 config 和 metadata，将使用旧版用户令牌的集成迁移到 API Key。部署模板、源码构建和升级步骤见 [NAS 与 ARM64 指南](nas/README.md)。
+
+---
+
 <br />
 <div align="center">
    <img alt="Audiobookshelf Banner" src="https://github.com/advplyr/audiobookshelf/raw/master/images/banner.svg" width="600">

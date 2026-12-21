@@ -1,5 +1,7 @@
 # STRM 定制版优化说明 / STRM Fork Optimization Notes
 
+> 本文记录 v2 系列的优化历史。v3 的 React 客户端、扫描参数、发布流程与健康检查见 [部署指南](../nas/README.md)。
+
 > 基线 / Base: `strm` @ `467e7ce` (upstream v2.37.2 + STRM patches)
 > 本次改动 / This change set: **17 files modified, 15 files added**, 59 unit tests
 > 四轮 / four passes: STRM 播放链路 · 主题 · 首播 · arm64+海外（含可追溯与瘦身）
