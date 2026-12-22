@@ -4,14 +4,16 @@
 
 ## 首次安装
 
-新建独立的部署目录，按下方第 3、4 步配置并启动。`linux/amd64` 与 `linux/arm64` 使用相同的镜像地址，Docker 会匹配主机架构。使用纯 HTTP 地址时可以移除模板中的 `/CloudNAS` 挂载和示例映射，保留 `.strm` 书库挂载。
+先按零基础指南创建部署目录、启动容器、添加一本本地书并测试播放。群晖、威联通等设备可用容器管理界面填写镜像、端口和目录。[Docker Compose](../docs/INSTALL.md#docker-compose-安装) · [NAS 图形界面](../docs/INSTALL.md#nas-图形界面)
+
+本页的 Compose 模板含 STRM 和 OpenList 调优参数，适合已有网络映射和书库的用户。使用纯 HTTP 地址时可以移除模板中的 `/CloudNAS` 挂载和示例映射，保留存放 `.strm` 文件的书库挂载。[添加 STRM 云端音频](../docs/INSTALL.md#添加-strm-云端音频)
 
 ## 从 v2 升级
 
 1. 记录旧镜像的版本或摘要，停止服务，备份配置和元数据卷（含数据库）。用备份副本试运行，避免两个实例同时写入同一份数据。回退时用旧镜像和升级前的备份一起恢复。
 2. v3 移除了旧版用户令牌。把仍依赖它的客户端和脚本迁移到 API Key。保留原有的媒体容器路径，确保已有库和 STRM 文件继续指向正确位置。[官方发布说明](https://github.com/advplyr/audiobookshelf/releases/tag/v3.0.0)
 3. 复制 [NAS 模板](docker-compose.yml) 或 [海外 ARM64 模板](docker-compose.overseas-arm64.yml)，根据实际部署修改卷路径、端口和直链映射。OpenList 与 ABS 同 Docker 网络时可用服务名，否则填容器可达的主机地址。仅通过 HTTP 读取云文件时，仍需挂载存放 .strm 文件的书库。
-4. 可用 `ghcr.io/zxyxyxx/audiobookshelf-strm:3.0.0` 锁定版本。模板默认使用 `latest`。执行以下命令启动并核对版本、提交和健康状态。
+4. 可用 `ghcr.io/zxyxyxx/audiobookshelf-strm:3.0.0.1` 锁定版本。模板默认使用 `latest`。执行以下命令启动并核对版本、提交和健康状态。
 
 ```sh
 docker compose pull
@@ -23,6 +25,8 @@ curl -fsS http://127.0.0.1:2048/status
 浏览器打开 `http://NAS_IP:2048/audiobookshelf/`。容器内端口为 80。外部代理按实际的 `ROUTER_BASE_PATH` 添加前缀。核对 `serverVersion` 和 `strmBuild`，再抽查续播、拖动、换集和有章节表的书籍。
 
 ## 从源码构建
+
+Debian AMD64 二进制打包、Windows PowerShell 和 Linux/macOS 安装步骤见 [非容器安装](../docs/INSTALL.md#debian-二进制包)。
 
 在仓库根目录执行 `docker build -t audiobookshelf-strm:local .`。将模板的 image 改为 `audiobookshelf-strm:local`，运行 `docker compose up -d --pull never`。
 
