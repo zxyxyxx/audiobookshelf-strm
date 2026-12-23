@@ -9,6 +9,12 @@ COPY package.json ./
 COPY scripts/build-strm-client.js scripts/strm-react.patch ./scripts/
 RUN node scripts/build-strm-client.js
 
+# Apply the default base path at build time, so a container with the default
+# ROUTER_BASE_PATH doesn't rewrite .next at startup.
+RUN ROUTER_BASE_PATH=/audiobookshelf node --input-type=module -e "\
+  const m = await import('/client/client-react/scripts/rewriteBuildBasePath.mjs'); \
+  if (!m.rewriteBuildBasePath('/client/client-react/.next', m.getConfiguredBasePath())) throw new Error('Base path was not applied');"
+
 ### STAGE 1: Compile server on the builder CPU (avoid QEMU SIGILL from tsc on arm64) ###
 FROM --platform=$BUILDPLATFORM node:24.22.3-alpine AS compile-server
 
@@ -74,8 +80,9 @@ RUN apk add --no-cache --update \
 
 WORKDIR /app
 
-# The React runtime must be writable: startup rewrites the base-path placeholder
-# and Next writes its cache under .next.
+# Keep .next writable for any user: Next writes its image cache to .next/cache,
+# and a custom ROUTER_BASE_PATH is applied at startup. If .next/cache can't be
+# written to, the client turns off Next's disk caches.
 COPY --from=build-client /client/client-react /app/client-react
 RUN chmod -R a+rwX /app/client-react/.next
 COPY --from=build-server /server/dist-server /app/dist-server
